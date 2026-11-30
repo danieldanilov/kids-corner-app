@@ -1,0 +1,83 @@
+/* Kids Corner design tokens (design/spec.md §2, DESIGN.md). Every colour, type size, radius and duration the
+   screens use is defined here and nowhere else; tests/unit/design.test.js fails on a raw value in app.css.
+   A new value goes in here first, in the same commit as the screen that needs it. */
+
+:root {   /* dark, the default (spec 2.1 v8); the system's own dark/light setting never changes the app */
+  /* surfaces and text */
+  --paper: #1A1830; --paper-2: #272543; --card: #302E4E; --ink: #F3EEFF; --ink-2: #BDB6D8;
+  --lip: rgba(0,0,0,.45); --border: #3A3858; --focus: #F3EEFF; --player-bg: #000000; --scrim: rgba(0,0,0,.45);
+  --srch-lip: rgba(0,0,0,.45); --chip-ink: #2B2541;
+  /* categories: --c-* is the block, --l-* its lip */
+  --c-shows: #7CC4F0; --l-shows: #4D97C6; --c-movies: #EE8FAB; --l-movies: #C76482;
+  --c-bedtime: #8F91E4; --l-bedtime: #6466BA; --c-youtube: #FF9E7C; --l-youtube: #DE7658;
+  --c-music: #C9A3F2; --l-music: #9C74CC; --c-learn: #E58FD8; --l-learn: #B962AC;
+  --c-stories: #FFD064; --l-stories: #DDA634; --c-russian: #72D0AF; --l-russian: #41A684;
+  --c-british: #A8D56E; --l-british: #78AA41;
+  --pom: #A6E3C6; --pom-deep: #5FBF97; --pom-line: #3E8F70; --pom-cheek: #F59A9A;
+  /* things drawn on white or on a category colour, the same in every theme */
+  --on-white-ink: #2B2541; --on-colour-ink: #FFF7EA; --badge: rgba(255,255,255,.92); --pbar-track: rgba(255,255,255,.75);
+  /* the player: on top of video, the same in every theme */
+  --player-btn: #FFFFFF; --player-lip: rgba(0,0,0,.55); --player-lip-soft: rgba(0,0,0,.4);
+  --pill: rgba(0,0,0,.6); --on-video: #FFFFFF; --on-video-2: rgba(255,255,255,.85); --track: rgba(255,255,255,.3);
+  /* night scenes (rest, good night, bedtime goodbye) */
+  --night-sky: #14163A; --moon: #F3EEDC; --moon-glow: rgba(243,238,220,.35); --star: #F7E7A8; --night-lock: #B9B3D9;
+  --bye-base: #1A1830; --bye-bedtime-tint: #2A2D5C; --bye-bedtime-base: #15111A;
+  /* the grown-ups screen */
+  --ok: #5CC79C; --warn: #FF9A7A; --amber: #E8B44A;   /* status text, 6:1 or more on paper and card */
+  --notice: #FFE9C7; --switch-on: #4FA982; --knob-shadow: rgba(0,0,0,.25);
+  --parent-seg: #24223D; --parent-seg-on: #4A4772;
+
+  /* type: Nunito (spec 2.2). Sizes by role; DESIGN.md lists them and the open question of a shorter scale. */
+  --font: 'Nunito', ui-rounded, 'SF Pro Rounded', system-ui, -apple-system, sans-serif;
+  --fs-tag: 11px;           /* the preview label */
+  --fs-code: 13px;          /* commands on the grown-ups screen */
+  --fs-small: 14px;         /* report tables, episode names in search */
+  --fs-hint: 15px;          /* row signs, hints, small buttons, the player's time */
+  --fs-body: 16px;          /* setup steps, search's empty state */
+  --fs-label: 17px;         /* chip labels, the grown-ups screen's text and its small headings */
+  --fs-emph: 20px;          /* episode numbers, the PIN prompt */
+  --fs-h2: 21px;            /* grown-ups section headings */
+  --fs-group: 22px;         /* search group headings */
+  --fs-divider: 26px;       /* group dividers, the +15 pill */
+  --fs-title: 28px;         /* show titles (spec 2.2) */
+  --fs-h1: 30px;            /* season dividers, PIN keys, the grown-ups title */
+  --fs-display-phone: 32px; /* movie titles on a phone */
+  --fs-display: 36px;       /* page and movie titles, Learn doors (spec 2.2) */
+  --fs-input: 40px;         /* what she types into search */
+
+  /* shapes (spec 2.3): a block's radius, and the radius inside its 3 px border */
+  --r-chip: 28px; --r-tile: 22px; --r-tile-inner: 19px; --r-sheet: 36px; --r-sheet-inner: 32px;
+  --r-pause-tile: 18px; --r-pause-tile-inner: 15px; --r-key: 20px;
+  --r-control: 14px; --r-field: 12px; --r-code: 6px;
+  --r-pill: 999px;          /* fully rounded ends on any height */
+
+  /* motion (spec 2.4) */
+  --ease-pop: cubic-bezier(.34,1.56,.64,1);
+  --t-tap-down: 80ms; --t-tap-up: 240ms; --t-colour-back: 120ms;
+  --t-page: 320ms; --t-page-reduced: 150ms;
+  --t-quick: 200ms; --t-short: 300ms; --t-controls: 400ms; --t-nod: 500ms; --t-fade-slow: 600ms;
+  --t-arm-up: .3s; --t-arm-wiggle: .7s; --t-pill: .8s; --t-wave: .9s;
+  --t-bedtime: 2s; --t-hold: 3s; --t-dim: 3s; --t-breath: 4s; --t-breath-night: 8s; --t-drift: 20s;
+
+  /* grid (spec 1) */
+  --gutter: 32px;
+  color-scheme: dark;
+}
+:root[data-theme="light"] {   /* the grown-up's Light switch (spec 6.2) */
+  --paper: #FFF7EA; --paper-2: #F6E8D3; --card: #FFFFFF; --ink: #2B2541; --ink-2: #6A6380;
+  --lip: rgba(43,37,65,.16); --border: #FFFFFF; --focus: #2B2541; --srch-lip: #D8CCB8;
+  --ok: #1E6B50; --warn: #A3461F; --amber: #7A5500; --switch-on: #41A684;
+  color-scheme: light;
+}
+:root[data-theme="bedtime"] {   /* bedtime (spec 8.1 v8): darker and warmer than dark, whichever theme is chosen */
+  --paper: #15111A; --paper-2: #221A26; --card: #2B2131; --ink: #E8DCCB; --ink-2: #ADA091;
+  --lip: rgba(0,0,0,.5); --border: #2B2131; --focus: #E8DCCB; --srch-lip: rgba(0,0,0,.5); --chip-ink: #E8DCCB;
+  --c-shows: #3F6E9E; --l-shows: #2C5480; --c-movies: #8E4F6E; --l-movies: #6F3A55;
+  --c-bedtime: #5A4775; --l-bedtime: #3E2F57; --c-youtube: #9C5A4C; --l-youtube: #7A4337;
+  --c-music: #6E5596; --l-music: #543F77; --c-learn: #874D80; --l-learn: #693C63;
+  --c-stories: #7A5A26; --l-stories: #5A421A; --c-russian: #2F8068; --l-russian: #22604E;
+  --c-british: #5E8233; --l-british: #476426;
+  color-scheme: dark;
+}
+/* The grown-ups screen at bedtime is the dark screen, not the warm night one (spec 2.1 v8). */
+:root[data-theme="bedtime"] .screen.parent { --paper: #1A1830; --paper-2: #272543; --card: #302E4E; --ink: #F3EEFF; --ink-2: #BDB6D8; --lip: rgba(0,0,0,.45); }

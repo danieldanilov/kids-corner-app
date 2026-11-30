@@ -11,6 +11,7 @@ import { createPlayUI } from './playui.js';
 import { renderParent, openGate } from './parent.js';
 import { buildIndex, search as searchIndex, loadSearchDocs, docsFromCatalogs } from './search.js';
 import { crawlEpisodes } from './episodes-index.js';
+import { installImageFallbacks } from './html.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 
@@ -181,6 +182,7 @@ function setupUpdates() {
 
 // ---------- boot ----------
 async function boot() {
+  installImageFallbacks();   // before anything renders an image
   app.preview = location.pathname.includes('/preview/');
   app.store = await openStore(indexedDB, app.preview ? 'kids-corner-preview' : 'kids-corner');   // never April's live data
   app.settings = await app.store.getSettings();
@@ -287,6 +289,7 @@ async function loadIndex() {
   const docs = await loadSearchDocs(app.catalogs, { fetchJson: defaultFetchJson, isBusy: () => app.playing || document.hidden });
   setIndex(docs);
   const version = (await defaultFetchJson('https://danieldanilov.github.io/kids-stremio-catalog/manifest.json').catch(() => ({}))).version || 'unknown';
+  if (version !== 'unknown') app.catalogVersion = version;   // shown on the grown-ups screen
   const seriesIds = [...new Set(Object.entries(app.catalogs).filter(([k]) => k.startsWith('series/')).flatMap(([, list]) => (list || []).map(m => m.id)))];
   let pending = null, rebuildTimer = null;
   const rebuild = () => { rebuildTimer = null; if (pending) { setIndex([...docs, ...pending]); pending = null; } };

@@ -3,6 +3,7 @@
 // Each toy: set(p) for real progress 0..1, optional loop(on) when the player can't report a fraction,
 // and handoff(done) for the match cut into the video playing underneath.
 import { pom } from './art.js';
+import { esc } from './html.js';
 
 export const TOY_FOR = { shows: 'owl', movies: 'curtain', bedtime: 'moon', youtube: 'bubbles', music: 'bubbles', learn: 'bubbles', stories: 'sunflower', russian: 'jelly', british: 'train' };
 export const toyFor = (cat, bedtime) => bedtime ? 'moon' : (TOY_FOR[cat] || 'owl');
@@ -102,7 +103,7 @@ const TOYS = {
     <g class="leafx" style="transform-origin:0% 60%"><path d="M500 640c40-40 110-40 130-10-40 40-100 40-130 10z" fill="#6BB565"/></g>
     <g class="leafx" style="transform-origin:100% 60%"><path d="M500 540c-40-40-110-40-130-10 40 40 100 40 130 10z" fill="#6BB565"/></g>
     <g class="flower"><g transform="translate(500 420)"><g class="petals" transform="scale(.55)">${Array.from({length:12},(_,k)=>`<ellipse cx="0" cy="-105" rx="34" ry="62" fill="#FFC93C" transform="rotate(${k*30})"/>`).join('')}</g>
-      <circle r="66" fill="#8A5A2B"/><image href="${poster}" x="-62" y="-62" width="124" height="124" clip-path="url(#fc)" preserveAspectRatio="xMidYMid slice" opacity=".0" class="fimg"/></g></g></g>
+      <circle r="66" fill="#8A5A2B"/><image href="${esc(poster)}" x="-62" y="-62" width="124" height="124" clip-path="url(#fc)" preserveAspectRatio="xMidYMid slice" opacity=".0" class="fimg"/></g></g></g>
    <path d="M360 800h280l-30 170H390z" fill="#D9784E"/><rect x="340" y="770" width="320" height="50" rx="14" fill="#C86A43"/>
    <g class="can"><path d="M140 640h150v110a20 20 0 0 1-20 20H160a20 20 0 0 1-20-20z" fill="#72B7E0"/><path d="M290 670l90-50 10 18-90 52z" fill="#72B7E0"/><path d="M160 640q55-70 110 0" stroke="#5A9CC4" stroke-width="16" fill="none"/></g>
    <g class="drops"><circle class="drop" cx="395" cy="640" r="10" fill="#72B7E0"/><circle class="drop" cx="410" cy="660" r="9" fill="#72B7E0"/><circle class="drop" cx="385" cy="670" r="8" fill="#72B7E0"/></g>

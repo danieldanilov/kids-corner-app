@@ -253,3 +253,43 @@ export function stageFor(w, h) {
 export function homeSlots(width, portrait) {
   return portrait ? Math.max(2, Math.floor((width - 48 + 20) / 156) - 1) : Math.max(3, Math.floor((width - 200 + 16) / 140) - 1);
 }
+
+// How a play ended, for the grown-ups screen (the play log keeps the key).
+const END_WORDS = {
+  ended: 'finished', failed: "didn't play", next: 'went on to the next', switched: 'picked another video',
+  back: 'left with back', 'back-loading': 'left while loading', limit: 'stopped at the time limit', unknown: 'not recorded',
+};
+export const endReasonWords = (k) => END_WORDS[k] || 'other';
+
+// A file converted on the device (the player's 'decoder' and 'convert' stages): how long the decoder took to arrive
+// and how long converting took before the picture started. stageAt holds the first moment of each stage.
+export function transcodeTimes(stageAt, readyAt) {
+  if (!stageAt || (stageAt.decoder == null && stageAt.convert == null)) return null;
+  const decoderMs = stageAt.decoder != null ? Math.round((stageAt.decoderDone ?? stageAt.convert ?? readyAt) - stageAt.decoder) : 0;
+  const holdMs = stageAt.convert != null ? Math.round(readyAt - stageAt.convert) : null;
+  return { decoderMs, holdMs };
+}
+const median = (xs) => {
+  const s = [...xs].sort((a, b) => a - b), m = Math.floor(s.length / 2);
+  return !s.length ? null : s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+export function transcodeSummary(plays) {
+  const t = plays.map(p => p.transcode).filter(Boolean);
+  if (!t.length) return 'Converted on this iPad: none yet.';
+  const dec = t.map(x => x.decoderMs).filter(x => x > 0), hold = t.map(x => x.holdMs).filter(x => x != null);
+  const s = (ms) => ms == null ? 'none' : (ms / 1000).toFixed(1) + ' s';
+  return `Converted on this iPad: ${t.length}. Median wait for the decoder (first use only): ${s(median(dec))}. Median wait to start: ${s(median(hold))}.`;
+}
+
+// One line on the grown-ups screen: which build runs, how old the catalog is, and the oldest episode list search uses.
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const daysOld = (ms) => { const d = Math.floor(ms / 864e5); return d <= 0 ? 'today' : d === 1 ? '1 day old' : `${d} days old`; };
+export function dataAgeLine({ build, catalogVersion, episodeIndex, now }) {
+  const b = build ? `Build ${build}.` : 'Build unknown.';
+  const m = String(catalogVersion || '').match(/(\d{4})(\d{2})(\d{2})$/);
+  const c = !catalogVersion ? 'Catalog not loaded yet.'
+    : m ? `Catalog ${catalogVersion}, published ${+m[3]} ${MONTHS[+m[2] - 1]} ${m[1]}.` : `Catalog ${catalogVersion}.`;
+  const ats = Object.values(episodeIndex?.series || {}).map(x => x.at).filter(Number.isFinite);
+  const e = ats.length ? `Oldest episode list for search: ${daysOld(now - Math.min(...ats))}.` : 'No episode names yet.';
+  return `${b} ${c} ${e}`;
+}

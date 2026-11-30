@@ -1,11 +1,12 @@
 // The player flow (spec 4.5-4.7, 5, 7): loading moment with the category toy, the rail, pause screen,
 // stall state, goodbye card, sleeping card, limits at episode ends, progress, watch time and the play log.
 import { playItemFor, kindOf, collectionData, collectionOf, titleClipId, COLLECTIONS, COLLECTION_TYPES } from './data.js';
-import { failureCounts, youtubeHostFor, isSetupReason, isFinished, canStart, isLastOne, addWatchTime, recordEpisodeEnd, onEpisodeEnd, onPlaybackTick, recordFailure, todayKey } from './rules.js';
+import { failureCounts, youtubeHostFor, isSetupReason, isFinished, canStart, isLastOne, addWatchTime, recordEpisodeEnd, onEpisodeEnd, onPlaybackTick, recordFailure, todayKey, transcodeTimes } from './rules.js';
 import { sanitizeReport, secretValues } from './secrets.js';
 import { mountToy, toyFor } from './toys.js';
 import { pom, ICONS, CHIP_ART } from './art.js';
 import { createAutoHide } from './controls.js';
+import { esc, cssUrl } from './html.js';
 
 const $ = (s) => document.querySelector(s);
 // The spoken title for what's playing: a song's own title (title.music.<videoId>), otherwise the show's.
@@ -188,7 +189,7 @@ export function createPlayUI(app) {
     const s = app.player.play(item, { startAt, youtubeHost: youtubeHostFor(app.settings), ...(yt ? { ytShield: true, ytAdMute: true } : {}) });   // the host switch applies from the next play
     ctx.session = s;
     app.playing = true;
-    if (item.kind === 'audio') { cover.innerHTML = `<div class="cover-art" data-cat="${cat}"><img src="${item.artwork || data.title.poster || ''}" alt="" onerror="this.remove()"></div>`; setupMedia(item, data); wake(true); }
+    if (item.kind === 'audio') { cover.innerHTML = `<div class="cover-art" data-cat="${cat}"><img src="${esc(item.artwork || data.title.poster || '')}" alt="" data-drop></div>`; setupMedia(item, data); wake(true); }
     else if (item.kind === 'torbox') wake(true);
 
     // Loading moment: no toy under 1 s; from 1 s the category toy (Sleepy Moon at bedtime).
@@ -201,14 +202,24 @@ export function createPlayUI(app) {
     // of a session) and 'convert' (seconds converted ahead) share the toy half and half, so it is full only when the
     // video can start; the toy stays up through both. Progress never moves back.
     on('progress', (d) => {
-      if (d.stage === 'decoder' || d.stage === 'convert') my.stages = { ...my.stages, [d.stage]: d.fraction };
+      if (d.stage === 'decoder' || d.stage === 'convert') {
+        my.stages = { ...my.stages, [d.stage]: d.fraction };
+        const at = my.stageAt || (my.stageAt = {}), now = performance.now();   // timed for the play log (rules.js transcodeTimes)
+        if (at[d.stage] == null) at[d.stage] = now;
+        if (d.stage === 'decoder' && d.fraction >= 1 && at.decoderDone == null) at.decoderDone = now;
+      }
       const st = my.stages;
       const f = !st ? d.fraction : st.decoder != null ? 0.5 * st.decoder + 0.5 * (st.convert || 0) : (st.convert ?? d.fraction);
       my.lastProgress = Math.max(my.lastProgress || 0, Math.min(1, f));
       toyLayer.dataset.progress = String(my.lastProgress);
       my.toy?.setProgress(my.lastProgress);
     });
-    on('ready', () => { if (my.item.kind === 'torbox') app.torboxKeyProven = true; playingNow(my); onReady(my); });   // proof the TorBox key works this session
+    on('ready', () => {
+      if (my.item.kind === 'torbox') app.torboxKeyProven = true;
+      const tt = transcodeTimes(my.stageAt, performance.now());
+      if (tt) logPlay({ transcode: tt }, my);
+      playingNow(my); onReady(my);
+    });   // proof the TorBox key works this session
     on('time', (d) => onTime(my, d));
     on('paused', (d) => { autoHide.setPlaying(false); onPaused(my, d); });
     // Stalled more than 1 s (4.7): the controls show and stay, Pom breathes small bottom-right. YouTube buffers inside its own player.
@@ -332,14 +343,14 @@ export function createPlayUI(app) {
     layer.classList.add('paused');
     const v = c.videos;
     const tile = (i, dir) => i < 0 || i >= v.length ? '' :
-      `<button class="pause-tile tapable" data-i="${i}" data-dir="${dir}" data-cat="${c.cat}" aria-label="${dir}"><span class="fallback">${CHIP_ART[c.cat] || ''}</span>${v[i].thumbnail ? `<img src="${v[i].thumbnail}" alt="" onerror="this.remove()">` : ''}<span class="pause-arrow">${dir === 'previous' ? ICONS.prev : ICONS.next}</span></button>`;
+      `<button class="pause-tile tapable" data-i="${i}" data-dir="${dir}" data-cat="${c.cat}" aria-label="${dir}"><span class="fallback">${CHIP_ART[c.cat] || ''}</span>${v[i].thumbnail ? `<img src="${esc(v[i].thumbnail)}" alt="" data-drop>` : ''}<span class="pause-arrow">${dir === 'previous' ? ICONS.prev : ICONS.next}</span></button>`;
     rail.querySelector('.pause-tiles').innerHTML = tile(c.index - 1, 'previous') + tile(c.index + 1, 'next');
     rail.querySelector('.pause-pom').innerHTML = pom(app.bedtime ? 'night' : 'day');
     setBar(c);
     if (c.item.kind === 'youtube') {   // the iframe is hidden, never covered; its own still fills the screen
       document.getElementById('kc-yt').style.visibility = 'hidden';
       const still = v[c.index].thumbnail || c.data.title.background || c.data.title.poster || '';
-      pauseEl.innerHTML = `<div class="pause-still" style="background-image:url('${still.replace(/'/g, '%27')}')"></div>`;
+      pauseEl.innerHTML = `<div class="pause-still" style="background-image:url('${cssUrl(still)}')"></div>`;
       pauseEl.classList.add('open');
     }
   }

@@ -73,11 +73,45 @@ export async function openStore(idb = globalThis.indexedDB, name = 'kids-corner'
     isFav: async (id) => !!(await req(tx('favs').get(id))),
     allFavs: () => req(tx('favs').getAll()),
 
-    async putPlay(p) {                       // upsert: the player reports once when settled, once at the end
-      const cur = await req(tx('plays').get(p.playId));
-      return req(tx('plays', 'readwrite').put({ ...(cur || {}), ...p }));
+    // Upsert: the player reports once when settled, once at the end, and the app adds its own fields. The read and
+    // the write share one transaction, so reports written at the same moment never overwrite each other's fields.
+    putPlay(p) {
+      return new Promise((res, rej) => {
+        const t = db.transaction('plays', 'readwrite'), s = t.objectStore('plays');
+        const g = s.get(p.playId);
+        g.onsuccess = () => { s.put({ ...(g.result || {}), ...p }); };
+        t.oncomplete = () => res();
+        t.onerror = () => rej(t.error);
+        t.onabort = () => rej(t.error);
+      });
     },
     async allPlays() { return (await req(tx('plays').getAll())).sort((a, b) => b.at - a.at); },
     clearPlays: () => req(tx('plays', 'readwrite').clear()),
+
+    // A backup file of what a grown-up set up and what she built up. Secrets, the PIN and the play log stay out,
+    // and the resolver address is never taken from a file, since that's where the secrets are sent.
+    async exportBackup(now = Date.now) {
+      const { workerUrl, ...settings } = merge(structuredClone(DEFAULT_SETTINGS), await kvGet('settings'));
+      return { kind: BACKUP_KIND, version: BACKUP_VERSION, at: now(), settings, favs: await req(tx('favs').getAll()), progress: await req(tx('progress').getAll()), failed: (await kvGet('failed')) || {} };
+    },
+    async importBackup(b) {
+      if (!b || b.kind !== BACKUP_KIND || typeof b.settings !== 'object' || !b.settings || Array.isArray(b.settings)) throw new Error('This file is not a Kids Corner backup.');
+      if (b.version > BACKUP_VERSION) throw new Error('This backup is from a newer version of Kids Corner.');
+      const cur = merge(structuredClone(DEFAULT_SETTINGS), await kvGet('settings'));
+      const { workerUrl, ...settings } = b.settings;
+      await kvSet('settings', merge(structuredClone(DEFAULT_SETTINGS), { ...settings, workerUrl: cur.workerUrl }));
+      const favs = (Array.isArray(b.favs) ? b.favs : []).filter(f => f && typeof f.id === 'string');
+      for (const f of favs) await req(tx('favs', 'readwrite').put(f));
+      const progress = (Array.isArray(b.progress) ? b.progress : []).filter(p => p && typeof p.key === 'string');
+      for (const p of progress) {
+        const had = await req(tx('progress').get(p.key));
+        if (!had || (p.updatedAt || 0) > (had.updatedAt || 0)) await req(tx('progress', 'readwrite').put(p));
+      }
+      if (b.failed && typeof b.failed === 'object' && !Array.isArray(b.failed)) await kvSet('failed', { ...((await kvGet('failed')) || {}), ...b.failed });
+      return { favs: favs.length, progress: progress.length };
+    },
   };
 }
+
+const BACKUP_KIND = 'kids-corner-backup';
+const BACKUP_VERSION = 1;

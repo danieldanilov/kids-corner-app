@@ -60,7 +60,6 @@ app.effect = (name) => app.sound.effect(name);
 
 // Every screen (rules.js stageFor): the UI layers are zoomed by --ui to the window, which on her iPad is exactly 1.
 // app.stageW / app.stageH are the size the UI is drawn at; a phone held upright adds the `phone` class.
-export const HOME_FRAME = { landscape: [1194, 774], portrait: [834, 1054] };   // frame width, height the rows need
 function fitStage() {
   const root = document.documentElement;
   const st = stageFor(innerWidth, innerHeight);

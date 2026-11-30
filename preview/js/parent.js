@@ -201,7 +201,7 @@ export async function renderParent(view, app) {
         <td>${esc(p.candidate ? [p.candidate.filename, p.candidate.res, p.candidate.container].filter(Boolean).join(', ') : 'none')}</td>
         <td>${(p.fallbacks || []).length ? esc((p.fallbacks || []).map(f => f.reason || f).join(', ')) : '0'}</td><td>${esc(p.path || p.kind)}</td>
         <td>${['stalls', 'nudges', 'gapJumps'].filter(k => p[k] != null).map(k => `${p[k]} ${k === 'gapJumps' ? 'jumps' : k}`).join(', ') || 'none'}</td>
-        <td>${esc(p.endReason || '')}${(p.failures || []).length ? ': ' + esc(p.failures.join(', ')) : ''}</td></tr>`).join('') || '<tr><td colspan="9">No plays yet.</td></tr>'}</table></div>
+        <td>${p.endReason ? esc(endReasonWords(p.endReason)) : ''}${(p.failures || []).length ? ': ' + esc(p.failures.join(', ')) : ''}</td></tr>`).join('') || '<tr><td colspan="9">No plays yet.</td></tr>'}</table></div>
       <div class="field"><button class="btn" data-a="copy-report">Copy report as text</button><button class="btn" data-a="clear-report">Clear report</button></div>
     </section>
 
@@ -315,7 +315,7 @@ export async function renderParent(view, app) {
       case 'unfail': { const f = { ...app.failed }; delete f[id]; app.failed = f; await app.store.saveFailed(f); return rerender(); }
       case 'unfail-ep': { app.failed = unfailVideo(app.failed, id, btn.dataset.v); await app.store.saveFailed(app.failed); return rerender(); }
       case 'copy-report': {
-        const text = plays.map(p => [when(p.at), p.titleName, p.episodeLabel, fmtS(p.ttffMs), p.sizeMB ? p.sizeMB + ' MB' : fmtMB(p.fileSize), p.path || p.kind, `fallbacks ${(p.fallbacks || []).length}`, p.endReason, (p.failures || []).join(' ')].join(' | ')).join('\n');
+        const text = plays.map(p => [when(p.at), p.titleName, p.episodeLabel, fmtS(p.ttffMs), p.sizeMB ? p.sizeMB + ' MB' : fmtMB(p.fileSize), p.path || p.kind, `fallbacks ${(p.fallbacks || []).length}`, p.endReason ? endReasonWords(p.endReason) : '', (p.failures || []).join(' ')].join(' | ')).join('\n');
         try { await navigator.clipboard.writeText(text); btn.textContent = 'Copied'; } catch { btn.textContent = 'Copy failed'; }
         return;
       }
@@ -373,14 +373,18 @@ export async function renderParent(view, app) {
         const file = new File([JSON.stringify(data, null, 1)], `kids-corner-backup-${todayKey()}.json`, { type: 'application/json' });
         // On the iPad the share sheet's Save to Files keeps it; elsewhere a download.
         if (navigator.canShare?.({ files: [file] })) {
-          try { await navigator.share({ files: [file] }); msg.textContent = 'Backup saved.'; } catch (e) { msg.textContent = e?.name === 'AbortError' ? 'Not saved.' : 'Saving failed: ' + (e?.message || e); }
+          try { await navigator.share({ files: [file] }); msg.textContent = 'Backup saved.'; msg.dataset.state = 'saved'; }
+          catch (e) {
+            const back = e?.name === 'AbortError';   // he closed the share sheet
+            msg.textContent = back ? 'Not saved.' : "Couldn't save the backup. Try again.";
+            msg.dataset.state = back ? 'cancelled' : 'error';
+          }
         } else {
           const u = URL.createObjectURL(file), link = document.createElement('a');
           link.href = u; link.download = file.name; document.body.append(link); link.click(); link.remove();
           setTimeout(() => URL.revokeObjectURL(u), 10000);
-          msg.textContent = 'Backup downloaded.';
+          msg.textContent = 'Backup downloaded.'; msg.dataset.state = 'saved';
         }
-        msg.dataset.state = 'saved';
         return;
       }
       case 'restore-backup': view.querySelector('[data-backup-file]').click(); return;
@@ -394,7 +398,10 @@ export async function renderParent(view, app) {
       const r = await app.store.importBackup(JSON.parse(await f.text()));
       app.settings = await app.store.getSettings();
       app.settings.limits = { ...app.settings.limits, dailyMinutes: 0, showsMode: 'off', showsPerDay: 0 };
-      app.failed = await app.store.getFailed();
+      // Hearts and Keep watching are held in memory from startup, so home shows the restored ones at once (QA #28).
+      app.favs = await app.store.allFavs();
+      app.progress.clear();
+      for (const p of await app.store.allProgress()) app.progress.set(p.key, p);
       await app.saveSettings(app.settings);
       await rerender();
       const m = view.querySelector('[data-backup-msg]');

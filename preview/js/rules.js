@@ -265,9 +265,12 @@ export const endReasonWords = (k) => END_WORDS[k] || 'other';
 // and how long converting took before the picture started. stageAt holds the first moment of each stage.
 export function transcodeTimes(stageAt, readyAt) {
   if (!stageAt || (stageAt.decoder == null && stageAt.convert == null)) return null;
-  const decoderMs = stageAt.decoder != null ? Math.round((stageAt.decoderDone ?? stageAt.convert ?? readyAt) - stageAt.decoder) : 0;
-  const holdMs = stageAt.convert != null ? Math.round(readyAt - stageAt.convert) : null;
-  return { decoderMs, holdMs };
+  // The player reports convert first and the decoder only once 1% of it has arrived (QA #30), so the wait starts at
+  // whichever came first; the decoder's share runs to its done, and the hold is the rest.
+  const start = Math.min(stageAt.decoder ?? Infinity, stageAt.convert ?? Infinity);
+  if (stageAt.decoder == null) return { decoderMs: 0, holdMs: Math.round(readyAt - start) };
+  const done = Math.min(stageAt.decoderDone ?? readyAt, readyAt);
+  return { decoderMs: Math.round(done - start), holdMs: Math.round(readyAt - done) };
 }
 const median = (xs) => {
   const s = [...xs].sort((a, b) => a - b), m = Math.floor(s.length / 2);
@@ -286,6 +289,7 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 const daysOld = (ms) => { const d = Math.floor(ms / 864e5); return d <= 0 ? 'today' : d === 1 ? '1 day old' : `${d} days old`; };
 export function dataAgeLine({ build, catalogVersion, episodeIndex, now }) {
   const b = build ? `Build ${build}.` : 'Build unknown.';
+  catalogVersion = catalogVersion || episodeIndex?.version;   // same publish; loads first (QA #31)
   const m = String(catalogVersion || '').match(/(\d{4})(\d{2})(\d{2})$/);
   const c = !catalogVersion ? 'Catalog not loaded yet.'
     : m ? `Catalog ${catalogVersion}, published ${+m[3]} ${MONTHS[+m[2] - 1]} ${m[1]}.` : `Catalog ${catalogVersion}.`;

@@ -89,25 +89,26 @@ export async function openStore(idb = globalThis.indexedDB, name = 'kids-corner'
     clearPlays: () => req(tx('plays', 'readwrite').clear()),
 
     // A backup file of what a grown-up set up and what she built up. Secrets, the PIN and the play log stay out,
-    // and the resolver address is never taken from a file, since that's where the secrets are sent.
+    // and the resolver address is never taken from a file, since that's where the secrets are sent. Failures stay
+    // out too: the iPad learns them again, and a restore must not bring back ones a grown-up cleared (QA #33).
     async exportBackup(now = Date.now) {
       const { workerUrl, ...settings } = merge(structuredClone(DEFAULT_SETTINGS), await kvGet('settings'));
-      return { kind: BACKUP_KIND, version: BACKUP_VERSION, at: now(), settings, favs: await req(tx('favs').getAll()), progress: await req(tx('progress').getAll()), failed: (await kvGet('failed')) || {} };
+      return { kind: BACKUP_KIND, version: BACKUP_VERSION, at: now(), settings, favs: await req(tx('favs').getAll()), progress: await req(tx('progress').getAll()) };
     },
+    // Every value is checked against the shape the app expects before anything is written (QA #29).
     async importBackup(b) {
       if (!b || b.kind !== BACKUP_KIND || typeof b.settings !== 'object' || !b.settings || Array.isArray(b.settings)) throw new Error('This file is not a Kids Corner backup.');
       if (b.version > BACKUP_VERSION) throw new Error('This backup is from a newer version of Kids Corner.');
       const cur = merge(structuredClone(DEFAULT_SETTINGS), await kvGet('settings'));
       const { workerUrl, ...settings } = b.settings;
-      await kvSet('settings', merge(structuredClone(DEFAULT_SETTINGS), { ...settings, workerUrl: cur.workerUrl }));
-      const favs = (Array.isArray(b.favs) ? b.favs : []).filter(f => f && typeof f.id === 'string');
+      await kvSet('settings', cleanSettings(settings, cur));
+      const favs = (Array.isArray(b.favs) ? b.favs : []).map(cleanFav).filter(Boolean);
       for (const f of favs) await req(tx('favs', 'readwrite').put(f));
-      const progress = (Array.isArray(b.progress) ? b.progress : []).filter(p => p && typeof p.key === 'string');
+      const progress = (Array.isArray(b.progress) ? b.progress : []).map(cleanProgress).filter(Boolean);
       for (const p of progress) {
         const had = await req(tx('progress').get(p.key));
-        if (!had || (p.updatedAt || 0) > (had.updatedAt || 0)) await req(tx('progress', 'readwrite').put(p));
+        if (!had || p.updatedAt > (had.updatedAt || 0)) await req(tx('progress', 'readwrite').put(p));
       }
-      if (b.failed && typeof b.failed === 'object' && !Array.isArray(b.failed)) await kvSet('failed', { ...((await kvGet('failed')) || {}), ...b.failed });
       return { favs: favs.length, progress: progress.length };
     },
   };
@@ -115,3 +116,43 @@ export async function openStore(idb = globalThis.indexedDB, name = 'kids-corner'
 
 const BACKUP_KIND = 'kids-corner-backup';
 const BACKUP_VERSION = 1;
+
+// What each setting from a backup may hold. A value of any other shape keeps the iPad's own, and keys the app
+// doesn't know are dropped.
+const ENUMS = {
+  'sounds.names': ['off', 'quiet', 'normal'], 'sounds.effects': ['off', 'quiet', 'normal'], 'sounds.namesLang': ['en-ru', 'en', 'ru'],
+  motion: ['auto', 'reduced', 'normal'], theme: ['dark', 'light'], 'limits.showsMode': ['off', 'fixed', 'ask'], 'limits.movieAtLimit': ['finish', 'pause'],
+};
+const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
+const isStr = (v) => typeof v === 'string';
+const plainObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const pickStrings = (o, keys) => Object.fromEntries(keys.filter(k => isStr(o[k])).map(k => [k, o[k]]));
+
+export function cleanSettings(val, cur, path = '') {
+  const out = {};
+  for (const k of Object.keys(cur)) {
+    const p = path ? `${path}.${k}` : k, c = cur[k], v = val?.[k];
+    if (v === undefined) out[k] = c;
+    else if (p === 'hidden' || p === 'pinned') out[k] = Array.isArray(v) && v.every(isStr) ? v : c;
+    else if (p === 'newRow') out[k] = Array.isArray(v) ? v.filter(t => plainObj(t) && isStr(t.id)).map(t => pickStrings(t, ['id', 'type', 'name', 'poster', 'posterShape'])) : c;
+    else if (plainObj(c)) out[k] = plainObj(v) ? cleanSettings(v, c, p) : c;
+    else if (ENUMS[p]) out[k] = ENUMS[p].includes(v) ? v : c;
+    else if (p === 'bedtime.start' || p === 'bedtime.end') out[k] = v === '' || (isStr(v) && CLOCK.test(v)) ? v : c;
+    else out[k] = typeof v === typeof c && (typeof v !== 'number' || (Number.isFinite(v) && v >= 0)) ? v : c;
+  }
+  return out;
+}
+
+function cleanFav(f) {
+  if (!plainObj(f) || !isStr(f.id)) return null;
+  return { ...pickStrings(f, ['id', 'type', 'name', 'poster']), addedAt: Number.isFinite(f.addedAt) ? f.addedAt : (lastAdded = Math.max(Date.now(), lastAdded + 1)) };
+}
+
+function cleanProgress(p) {
+  if (!plainObj(p) || !isStr(p.key) || !isStr(p.titleId) || !Number.isFinite(p.position) || !Number.isFinite(p.duration)) return null;
+  const out = pickStrings(p, ['key', 'titleId', 'titleType', 'titleName', 'poster', 'posterShape', 'kind']);
+  for (const k of ['position', 'duration', 'season', 'episode']) if (Number.isFinite(p[k])) out[k] = p[k];
+  out.updatedAt = Number.isFinite(p.updatedAt) ? p.updatedAt : 0;
+  if (typeof p.finished === 'boolean') out.finished = p.finished;
+  return out;
+}

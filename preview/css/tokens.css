@@ -23,7 +23,7 @@
   --night-sky: #14163A; --moon: #F3EEDC; --moon-glow: rgba(243,238,220,.35); --star: #F7E7A8; --night-lock: #B9B3D9;
   --bye-base: #1A1830; --bye-bedtime-tint: #2A2D5C; --bye-bedtime-base: #15111A;
   /* the grown-ups screen */
-  --ok: #5CC79C; --warn: #FF9A7A; --amber: #E8B44A;   /* status text, 6:1 or more on paper and card */
+  --ok: #5CC79C; --warn: #FF9A7A; --amber: #E8B44A;   /* status text, 6:1 or more on paper, paper-2 and card (tests/e2e/theme.mjs) */
   --notice: #FFE9C7; --switch-on: #4FA982; --knob-shadow: rgba(0,0,0,.25);
   --parent-seg: #24223D; --parent-seg-on: #4A4772;
 
@@ -66,7 +66,7 @@
 :root[data-theme="light"] {   /* the grown-up's Light switch (spec 6.2) */
   --paper: #FFF7EA; --paper-2: #F6E8D3; --card: #FFFFFF; --ink: #2B2541; --ink-2: #6A6380;
   --lip: rgba(43,37,65,.16); --border: #FFFFFF; --focus: #2B2541; --srch-lip: #D8CCB8;
-  --ok: #1E6B50; --warn: #A3461F; --amber: #7A5500; --switch-on: #41A684;
+  --ok: #1B6149; --warn: #903E1B; --amber: #724F00; --switch-on: #41A684;   /* 6:1 or more on paper, paper-2 and card */
   color-scheme: light;
 }
 :root[data-theme="bedtime"] {   /* bedtime (spec 8.1 v8): darker and warmer than dark, whichever theme is chosen */

@@ -3,8 +3,7 @@ import { CATEGORIES, BEDTIME_ROWS, kindOf, collectionData, collectionOf, isColle
 import { keepWatching, myShows, isFinished, showsAllowed, starterShows, newTitles, homeSlots } from './rules.js';
 import { pom, CHIP_ART, SUBJECT_ART, ROW_ART, ROW_LABEL, ICONS, CUSHION } from './art.js';
 import { groupResults } from './search.js';
-
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+import { esc } from './html.js';
 const portrait = () => matchMedia('(orientation: portrait)').matches;
 const catById = (id) => CATEGORIES.find(c => c.id === id);
 
@@ -26,12 +25,12 @@ export function posterHtml(t, app, { cls = '', progress = null, data = '', squar
   const bar = progress != null ? `<span class="pbar"><span style="width:${Math.round(progress * 100)}%"></span></span>` : '';
   if (square && squareIn) {     // home rows: the square art on top of a poster-shaped tile, the category picture below
     return `<button class="poster tapable sqin ${cls}" data-cat="${cat}" ${data} aria-label="${esc(t.name)}">
-      <span class="sqart">${t.poster ? `<img src="${esc(t.poster)}" alt="" loading="lazy" decoding="async" onerror="this.remove()">` : ''}</span>
+      <span class="sqart">${t.poster ? `<img src="${esc(t.poster)}" alt="" loading="lazy" decoding="async" data-drop>` : ''}</span>
       <span class="sqfoot">${CHIP_ART[cat] || CHIP_ART.shows}</span>${bar}</button>`;
   }
   return `<button class="poster tapable ${square ? 'square' : ''} ${cls}" data-cat="${cat}" ${data} aria-label="${esc(t.name)}">
     <span class="fallback">${CHIP_ART[cat] || CHIP_ART.shows}</span>
-    ${t.poster ? `<img src="${esc(t.poster)}" alt="" loading="lazy" decoding="async" onerror="this.remove()">` : ''}${bar}</button>`;
+    ${t.poster ? `<img src="${esc(t.poster)}" alt="" loading="lazy" decoding="async" data-drop>` : ''}${bar}</button>`;
 }
 
 function chipHtml(c, app, lit = false) {
@@ -165,7 +164,7 @@ export function renderSearch(view, app, { focus = false } = {}) {
 function songTile(hit) {
   const col = COLLECTIONS[collectionOf(hit.id)] || COLLECTIONS.music;
   const art = col.icon ? SUBJECT_ART[col.icon] : CHIP_ART[col.cat];
-  return `<div class="sitem"><button class="poster songin tapable" data-cat="${col.cat}" data-act="song" data-vid="${esc(hit.id)}" aria-label="${esc(hit.title)}"><span class="sart"><span class="fallback">${art}</span>${hit.poster ? `<img src="${esc(hit.poster)}" alt="" loading="lazy" decoding="async" onerror="this.remove()">` : ''}</span><span class="sqfoot">${art}</span></button><span class="epname">${esc(hit.title)}</span></div>`;
+  return `<div class="sitem"><button class="poster songin tapable" data-cat="${col.cat}" data-act="song" data-vid="${esc(hit.id)}" aria-label="${esc(hit.title)}"><span class="sart"><span class="fallback">${art}</span>${hit.poster ? `<img src="${esc(hit.poster)}" alt="" loading="lazy" decoding="async" data-drop>` : ''}</span><span class="sqfoot">${art}</span></button><span class="epname">${esc(hit.title)}</span></div>`;
 }
 
 // Re-run the query in place (after a keystroke, or when more of the index arrives); keeps the scroll on a refresh.
@@ -232,11 +231,11 @@ export async function renderCategory(view, app, catId, sub) {
 }
 
 // ---------- Music page (spec 4.11) ----------
-// hq720 first, mqdefault when YouTube has no hq720: a miss is either an error or YouTube's 404 placeholder, a
-// 120x90 grey still the browser still loads, so the width decides. A second miss leaves the category fallback.
+// hq720 first, mqdefault when YouTube has no hq720 (installImageFallbacks in html.js). A second miss leaves the
+// category fallback.
 const songImg = (v) => {
   const t = songThumb(v.ytId);
-  return `<img src="${esc(t.hi)}" data-lo="${esc(t.lo)}" alt="" loading="lazy" decoding="async" onload="if(this.naturalWidth<=120&&this.dataset.lo){this.src=this.dataset.lo;this.dataset.lo=''}" onerror="if(this.dataset.lo){this.src=this.dataset.lo;this.dataset.lo=''}else this.remove()">`;
+  return `<img src="${esc(t.hi)}" data-lo="${esc(t.lo)}" data-drop alt="" loading="lazy" decoding="async">`;
 };
 // One sideways shelf (Music 4.11, a Learn subject 4.12): each row starts on a fresh column with a 120 px divider
 // (the collection's picture and the row's name, for the grown-up), then its videos as landscape thumbnails at the
@@ -385,7 +384,7 @@ export async function renderTitle(view, app, type, id) {
   view.className = `screen title-page ${type === 'movie' ? 'movie' : 'show'}`;
   view.dataset.cat = cat;
   const heart = `<button class="round-btn heart-btn tapable ${fav ? 'on' : ''}" data-act="heart" aria-label="heart">${fav ? ICONS.heartFull : ICONS.heart}</button>`;
-  const poster = `<div class="big-poster ${square ? 'square' : ''}" data-cat="${cat}"><span class="fallback">${CHIP_ART[cat]}</span>${title.poster ? `<img src="${esc(title.poster)}" alt="" onerror="this.remove()">` : ''}</div>`;
+  const poster = `<div class="big-poster ${square ? 'square' : ''}" data-cat="${cat}"><span class="fallback">${CHIP_ART[cat]}</span>${title.poster ? `<img src="${esc(title.poster)}" alt="" data-drop>` : ''}</div>`;
 
   if (type === 'movie') {
     const p = prog(id);
@@ -405,7 +404,7 @@ export async function renderTitle(view, app, type, id) {
       const bar = p && !done && p.position > 0 ? `<span class="pbar"><span style="width:${Math.round(Math.min(1, p.position / (p.duration || 1)) * 100)}%"></span></span>` : '';
       const isEnded = ended && v.id === ended;
       return `${div}<button class="ep tapable ${isEnded ? 'just-ended' : ''}" data-act="play" data-index="${i}" data-cat="${cat}" aria-label="${esc(v.title)}">
-        <span class="fallback">${CHIP_ART[cat]}</span>${v.thumbnail ? `<img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async" onerror="this.remove()">` : ''}
+        <span class="fallback">${CHIP_ART[cat]}</span>${v.thumbnail ? `<img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async" data-drop>` : ''}
         ${type === 'series' ? `<span class="ep-num">${v.episode}</span>` : ''}${done ? `<span class="ep-check">${ICONS.check}</span>` : ''}${bar}
         ${isEnded ? `<span class="again-btn" data-cat="${cat}">${ICONS.again}</span>` : ''}</button>`;
     }).join('');

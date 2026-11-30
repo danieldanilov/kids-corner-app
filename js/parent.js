@@ -4,10 +4,9 @@ import { normaliseTorrentioConfig } from './secrets.js';
 import { checkConnection } from './connection.js';
 import { setSecretList } from './main.js';
 import { CATEGORIES, titleClipId } from './data.js';
-import { todayKey, ytSigninStatus, YT_SIGNIN_PROOF, hiddenEpisodes, unfailVideo } from './rules.js';
+import { todayKey, ytSigninStatus, YT_SIGNIN_PROOF, hiddenEpisodes, unfailVideo, endReasonWords, dataAgeLine, transcodeSummary } from './rules.js';
 import { ICONS } from './art.js';
-
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+import { esc } from './html.js';
 
 // ---------- gate ----------
 export function openGate(app, lockEl) {
@@ -76,8 +75,8 @@ async function showPin(app, { change = false } = {}) {
 // ---------- parent screen ----------
 const seg = (name, value, opts) => `<div class="seg" data-name="${name}">${opts.map(([v, l]) => `<button type="button" data-v="${esc(v)}" class="${String(v) === String(value) ? 'on' : ''}">${esc(l)}</button>`).join('')}</div>`;
 const sw = (name, on) => `<button type="button" class="switch ${on ? 'on' : ''}" data-switch="${name}" aria-pressed="${on}"><span></span></button>`;
-const fmtMB = (b) => b ? (b / 1e6).toFixed(0) + ' MB' : '–';
-const fmtS = (ms) => ms != null ? (ms / 1000).toFixed(1) + ' s' : '–';
+const fmtMB = (b) => b ? (b / 1e6).toFixed(0) + ' MB' : 'unknown';
+const fmtS = (ms) => ms != null ? (ms / 1000).toFixed(1) + ' s' : 'none';
 const when = (t) => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 // The testbed (same origin, database kc-testbed) may already hold the link and token. Read it without creating it.
@@ -112,6 +111,8 @@ export async function renderParent(view, app) {
   const secrets = await app.store.getSecrets();
   const plays = await app.store.allPlays();
   const ytAttempt = await app.store.getKV('ytSignin');
+  const episodeIndex = await app.store.getKV('episodeIndex');
+  const build = document.querySelector('meta[name="kc-build"]')?.content || '';
   const yt = ytSigninStatus({ plays, attempt: ytAttempt, signInOn: s.youtubeSignIn });
   const u = app.today();
   const today = plays.filter(p => p.date === todayKey());
@@ -145,6 +146,7 @@ export async function renderParent(view, app) {
       <div class="field"><span>Spoken names</span>${seg('sounds.names', s.sounds.names, [['off', 'Off'], ['quiet', 'Quiet'], ['normal', 'Normal']])}<button class="btn" data-a="sample-name">Play a sample</button></div>
       <div class="field"><span>Tap and toy sounds</span>${seg('sounds.effects', s.sounds.effects, [['off', 'Off'], ['quiet', 'Quiet'], ['normal', 'Normal']])}<button class="btn" data-a="sample-effect">Play a sample</button></div>
       <div class="field"><span>Interface phrases</span>${seg('sounds.namesLang', s.sounds.namesLang, [['en-ru', 'English then Russian'], ['en', 'English'], ['ru', 'Russian']])}</div>
+      <p class="hint">Titles are always spoken once, in their own language; this choice covers interface phrases only.</p>
     </section>
 
     <section><h2>Theme</h2>
@@ -168,7 +170,7 @@ export async function renderParent(view, app) {
       <p class="hint" data-yt-status="${yt.state}"><b>Signed in:</b> ${YT_STATUS[yt.state](yt)}${ytAttempt ? ` Last tried here: ${esc(new Date(ytAttempt.at).toLocaleString())} (${ytAttempt.method === 'window' ? 'new window' : 'same window'}).` : ''}</p>
       <p class="hint"><b>Signing in here:</b> the YouTube sign-in opens over Kids Corner, so the app keeps its own sign-in, apart from Safari's. When you're signed in, tap <b>Done</b> at the top left to come back. If it opens full screen with no Done (the second button always does), come back this way: swipe up from the bottom edge and pause to open the app switcher, swipe Kids Corner up to close it, then open Kids Corner again from the Home Screen.</p>
       <p class="hint"><b>Why it's off:</b> off, YouTube plays from youtube-nocookie.com, which keeps YouTube from tracking what she watches. Switched on, it plays from youtube.com, which may use your Premium sign-in (no ads) but lets YouTube see her viewing on your account.</p>
-      <p class="hint"><b>To try it:</b> 1. Switch it on here. 2. On the iPad, open Settings → Apps → Safari and turn off Prevent Cross-Site Tracking (on older iPadOS: Settings → Safari). 3. In Safari, go to youtube.com and sign in with the Premium account. Whether the Kids Corner icon uses Safari's sign-in is unchecked: the Home Screen app keeps its own storage, and there's no sign-in inside it yet, so if ads still show after this, it doesn't carry over.</p>
+      <p class="hint"><b>To try it:</b> 1. Switch it on here. 2. On the iPad, open Settings → Apps → Safari and turn off Prevent Cross-Site Tracking (on older iPadOS: Settings → Safari). 3. In Safari, go to youtube.com and sign in with the Premium account. Whether the Kids Corner icon uses Safari's sign-in is unchecked: the Home Screen app keeps its own storage. If ads still show after this, use the sign-in buttons above instead.</p>
       <p class="hint"><b>To undo it:</b> switch it off here (the next video plays from youtube-nocookie.com again), and turn Prevent Cross-Site Tracking back on.</p>
     </section>
 
@@ -186,18 +188,20 @@ export async function renderParent(view, app) {
 
     <section><h2>Today</h2>
       ${Object.keys(byTitle).length ? `<table class="report"><tr><th>Title</th><th>Minutes</th></tr>${Object.entries(byTitle).map(([t, sec]) => `<tr><td>${esc(t)}</td><td>${Math.round(sec / 60)}</td></tr>`).join('')}</table>
-        <p class="hint">How plays ended: ${Object.entries(ends).map(([k, n]) => `${esc(k)} ${n}`).join(', ')}</p>` : '<p class="hint">Nothing watched yet today.</p>'}
+        <p class="hint">How plays ended: ${Object.entries(ends).map(([k, n]) => `${esc(endReasonWords(k))} ${n}`).join(', ')}</p>` : '<p class="hint">Nothing watched yet today.</p>'}
     </section>
 
     <section><h2>Playback report</h2>
+      <p class="summary" data-diag="data-age">${esc(dataAgeLine({ build, catalogVersion: app.catalogVersion, episodeIndex, now: Date.now() }))}</p>
       <p class="summary" data-diag="viewport">This screen: ${innerWidth} × ${innerHeight} at ${devicePixelRatio}x, ${matchMedia('(display-mode: standalone)').matches || navigator.standalone ? 'from the Home Screen' : 'in a browser tab'}.</p>
       <p class="summary">TorBox plays: ${tb.length}. Started: ${started.length}. Median time to first picture: ${fmtS(median)}. All streams failed: ${failedPlays}. Plays that needed a fallback: ${tb.filter(p => (p.fallbacks || []).length).length}.</p>
+      <p class="summary" data-diag="transcode">${esc(transcodeSummary(tb))}</p>
       <div class="table-wrap"><table class="report"><tr><th>When</th><th>Title</th><th>Start</th><th>Size</th><th>Picked</th><th>Fallbacks</th><th>Path</th><th>Smooth</th><th>End</th></tr>
       ${plays.slice(0, 200).map(p => `<tr class="${p.endReason === 'failed' ? 'bad' : ''}"><td>${when(p.at)}</td><td>${esc(p.titleName)} ${esc(p.episodeLabel || '')}</td><td>${fmtS(p.ttffMs)}</td><td>${p.sizeMB ? esc(p.sizeMB) + ' MB' : fmtMB(p.fileSize)}</td>
-        <td>${esc(p.candidate ? [p.candidate.filename, p.candidate.res, p.candidate.container].filter(Boolean).join(' · ') : '–')}</td>
+        <td>${esc(p.candidate ? [p.candidate.filename, p.candidate.res, p.candidate.container].filter(Boolean).join(', ') : 'none')}</td>
         <td>${(p.fallbacks || []).length ? esc((p.fallbacks || []).map(f => f.reason || f).join(', ')) : '0'}</td><td>${esc(p.path || p.kind)}</td>
-        <td>${['stalls', 'nudges', 'gapJumps'].filter(k => p[k] != null).map(k => `${p[k]} ${k === 'gapJumps' ? 'jumps' : k}`).join(' · ') || '–'}</td>
-        <td>${esc(p.endReason || '')}${(p.failures || []).length ? ': ' + esc(p.failures.join(', ')) : ''}</td></tr>`).join('') || '<tr><td colspan="9">No plays yet.</td></tr>'}</table></div>
+        <td>${['stalls', 'nudges', 'gapJumps'].filter(k => p[k] != null).map(k => `${p[k]} ${k === 'gapJumps' ? 'jumps' : k}`).join(', ') || 'none'}</td>
+        <td>${p.endReason ? esc(endReasonWords(p.endReason)) : ''}${(p.failures || []).length ? ': ' + esc(p.failures.join(', ')) : ''}</td></tr>`).join('') || '<tr><td colspan="9">No plays yet.</td></tr>'}</table></div>
       <div class="field"><button class="btn" data-a="copy-report">Copy report as text</button><button class="btn" data-a="clear-report">Clear report</button></div>
     </section>
 
@@ -219,13 +223,14 @@ export async function renderParent(view, app) {
     </section>
 
     <section><h2>Missing voice clips</h2>
-      <p class="hint">${voiceMissing.length} titles have no spoken name. Titles are always spoken once, in their own language; this setting is for interface phrases only.</p>
+      <p class="hint">${voiceMissing.length} titles have no spoken name.</p>
       ${voiceMissing.length ? `<details><summary>Show them</summary><ul class="plain">${voiceMissing.slice(0, 300).map(t => `<li>${esc(t.name)}</li>`).join('')}</ul></details>` : ''}
     </section>
 
     <section><h2>PIN and storage</h2>
       <div class="field"><button class="btn" data-a="change-pin">Change PIN</button><span class="hint">Storage kept safe by the iPad: ${app.persisted ? 'yes' : 'not confirmed'}</span></div>
-      <div class="field"><button class="btn" data-a="lock">Lock now</button></div>
+      <div class="field"><button class="btn" data-a="save-backup">Save a backup</button><button class="btn" data-a="restore-backup">Restore a backup</button><input type="file" accept="application/json,.json" data-backup-file hidden></div>
+      <p class="hint" data-backup-msg>A backup keeps what you hid, pinned and put in New, these settings, her hearts and where she stopped. Never the PIN, the Torrentio link or the token. Deleting the Home Screen icon deletes everything else.</p>
     </section>
   </div>`;
 
@@ -294,7 +299,6 @@ export async function renderParent(view, app) {
     const meta = allTitles.find(t => t.id === id);
     switch (a) {
       case 'done': app.parentOpen = false; app.go('#/'); return;
-      case 'lock': app.parentOpen = false; app.go('#/'); return;
       case 'sample-name': app.sound.unlock(); app.speak('ui.hi'); return;
       case 'sample-effect': app.sound.unlock(); app.effect('chip'); return;
       case 'set-window': { const n = structuredClone(app.settings); n.bedtime.start = '19:30'; n.bedtime.end = '07:00'; await app.saveSettings(n); return rerender(); }
@@ -311,7 +315,7 @@ export async function renderParent(view, app) {
       case 'unfail': { const f = { ...app.failed }; delete f[id]; app.failed = f; await app.store.saveFailed(f); return rerender(); }
       case 'unfail-ep': { app.failed = unfailVideo(app.failed, id, btn.dataset.v); await app.store.saveFailed(app.failed); return rerender(); }
       case 'copy-report': {
-        const text = plays.map(p => [when(p.at), p.titleName, p.episodeLabel, fmtS(p.ttffMs), p.sizeMB ? p.sizeMB + ' MB' : fmtMB(p.fileSize), p.path || p.kind, `fallbacks ${(p.fallbacks || []).length}`, p.endReason, (p.failures || []).join(' ')].join(' | ')).join('\n');
+        const text = plays.map(p => [when(p.at), p.titleName, p.episodeLabel, fmtS(p.ttffMs), p.sizeMB ? p.sizeMB + ' MB' : fmtMB(p.fileSize), p.path || p.kind, `fallbacks ${(p.fallbacks || []).length}`, p.endReason ? endReasonWords(p.endReason) : '', (p.failures || []).join(' ')].join(' | ')).join('\n');
         try { await navigator.clipboard.writeText(text); btn.textContent = 'Copied'; } catch { btn.textContent = 'Copy failed'; }
         return;
       }
@@ -336,6 +340,8 @@ export async function renderParent(view, app) {
         return rerender();
       }
       case 'clear-config': case 'clear-token': {
+        // Can't be undone without pasting it again from the Mac, so it asks first.
+        if (!confirm(a === 'clear-config' ? 'Clear the Torrentio link? Movies and shows stop playing until you set it again.' : 'Clear the app token? Movies and shows stop playing until you set it again.')) return;
         const cur = await app.store.getSecrets();
         const next = { ...cur, [a === 'clear-config' ? 'torrentioConfig' : 'appToken']: '' };
         await app.store.saveSecrets(next); setSecretList(next); return rerender();
@@ -361,6 +367,49 @@ export async function renderParent(view, app) {
         return;
       }
       case 'change-pin': showPin(app, { change: true }); return;   // backing out keeps the old PIN
+      case 'save-backup': {
+        const msg = view.querySelector('[data-backup-msg]');
+        const data = await app.store.exportBackup();
+        const file = new File([JSON.stringify(data, null, 1)], `kids-corner-backup-${todayKey()}.json`, { type: 'application/json' });
+        // On the iPad the share sheet's Save to Files keeps it; elsewhere a download.
+        if (navigator.canShare?.({ files: [file] })) {
+          try { await navigator.share({ files: [file] }); msg.textContent = 'Backup saved.'; msg.dataset.state = 'saved'; }
+          catch (e) {
+            const back = e?.name === 'AbortError';   // he closed the share sheet
+            msg.textContent = back ? 'Not saved.' : "Couldn't save the backup. Try again.";
+            msg.dataset.state = back ? 'cancelled' : 'error';
+          }
+        } else {
+          const u = URL.createObjectURL(file), link = document.createElement('a');
+          link.href = u; link.download = file.name; document.body.append(link); link.click(); link.remove();
+          setTimeout(() => URL.revokeObjectURL(u), 10000);
+          msg.textContent = 'Backup downloaded.'; msg.dataset.state = 'saved';
+        }
+        return;
+      }
+      case 'restore-backup': view.querySelector('[data-backup-file]').click(); return;
+    }
+  };
+
+  view.querySelector('[data-backup-file]').onchange = async (e) => {
+    const msg = view.querySelector('[data-backup-msg]'), f = e.target.files?.[0];
+    if (!f) return;
+    try {
+      const r = await app.store.importBackup(JSON.parse(await f.text()));
+      app.settings = await app.store.getSettings();
+      app.settings.limits = { ...app.settings.limits, dailyMinutes: 0, showsMode: 'off', showsPerDay: 0 };
+      // Hearts and Keep watching are held in memory from startup, so home shows the restored ones at once (QA #28).
+      app.favs = await app.store.allFavs();
+      app.progress.clear();
+      for (const p of await app.store.allProgress()) app.progress.set(p.key, p);
+      await app.saveSettings(app.settings);
+      await rerender();
+      const m = view.querySelector('[data-backup-msg]');
+      m.textContent = `Restored: settings, ${r.favs} hearted ${r.favs === 1 ? 'show' : 'shows'} and ${r.progress} ${r.progress === 1 ? 'place' : 'places'} she stopped.`;
+      m.dataset.state = 'restored';
+    } catch (err) {
+      msg.textContent = err instanceof SyntaxError ? 'This file is not a Kids Corner backup.' : err.message;
+      msg.dataset.state = 'error';
     }
   };
 }

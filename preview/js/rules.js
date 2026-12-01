@@ -14,9 +14,11 @@ export function isFinished(p) {
 export const COLLECTION_TYPE_NAMES = ['Music', 'Drawing', 'Piano'];
 export const isCollectionItem = (id) => /^kc\.(music|draw|piano)\./.test(String(id));
 
-export function keepWatching(progress, { hidden = new Set(), max = KEEP_MAX } = {}) {
+// A video a grown-up hid is left out before the latest is chosen, so an earlier unfinished episode can still show.
+export function keepWatching(progress, { hidden = new Set(), hiddenVideos = new Set(), max = KEEP_MAX } = {}) {
   const latest = new Map();
   for (const p of progress) {
+    if (hiddenVideos.has(p.key)) continue;
     const cur = latest.get(p.titleId);
     if (!cur || p.updatedAt > cur.updatedAt) latest.set(p.titleId, p);
   }
@@ -166,13 +168,29 @@ const FAILURE_WORDS = [
   [/^(remux|append):/, "The file couldn't be repackaged for the iPad"],
   [/^(unsupported_codec|audio_codec|needs_decoder|no_canplay)$/, "The iPad can't play this file's format"],
   [/^(avi_no_index|no_video|broken)$/, 'The file is damaged or has no picture'],
-  [/^no-stream$/, "The story or video address couldn't be loaded"],
+  [/^no-stream:empty$/, 'The add-on gave no address for this story or video'],
+  [/^no-stream/, "The story or video address couldn't be loaded, even after retrying"],
   [/^audio_error$/, "The audio file couldn't be played"],
   [/^(upstream_.*|http_5\d\d|bad_response|cache_check_.*)$/, 'A server on the way had a problem'],
   [/^http_4\d\d$/, 'The server refused the file'],
   [/network|fetch|load failed|timed? ?out|offline|abort/i, 'A network problem'],
   [/^(no-player|no_yt_container|no_audio_element|bad_item|unexpected_host)$/, 'An app problem'],
 ];
+// A story or YouTube address that won't load is tried again before anything gives up (Daniel 2026-12-01: don't give
+// up too fast): right away, then after these waits.
+export const STREAM_RETRY_WAITS_MS = [0, 1500, 4000];
+// load() resolves to the stream or null; resolves to the stream, or throws the reason code: 'no-stream:empty' when
+// every try came back empty, 'no-stream' when a try failed outright. stop() true ends the tries early (she left).
+export async function retryStream(load, { waits = STREAM_RETRY_WAITS_MS, sleep = (ms) => new Promise(r => setTimeout(r, ms)), stop = () => false } = {}) {
+  let failed = false;
+  for (const w of waits) {
+    if (w) await sleep(w);
+    if (stop()) break;
+    try { const s = await load(); if (s) return s; } catch { failed = true; }
+  }
+  throw new Error(failed ? 'no-stream' : 'no-stream:empty');
+}
+
 export function failureWords(reasons = []) {
   for (const r of reasons) { const hit = FAILURE_WORDS.find(([re]) => re.test(String(r))); if (hit) return hit[1]; }
   return reasons.length ? String(reasons[0]) : 'No reason was recorded';

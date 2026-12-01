@@ -29,7 +29,12 @@ guardConsole(console, () => secretList);
 app.reduced = () => app.settings.motion === 'reduced' || (app.settings.motion !== 'normal' && matchMedia('(prefers-reduced-motion: reduce)').matches);
 
 // Only what a grown-up hid: a failure never hides anything by itself (Daniel 2026-12-01; the Not working log).
-app.hidden = () => ({ titles: new Set(app.settings.hidden), videos: new Set(app.settings.hiddenVideos || []) });
+// A hidden single video whose id is a title's own id (a movie) hides that title everywhere (review app-v13 M1); an
+// episode or YouTube id never matches a title id, so adding them all is safe.
+app.hidden = () => {
+  const videos = new Set(app.settings.hiddenVideos || []);
+  return { titles: new Set([...app.settings.hidden, ...videos]), videos };
+};
 
 // "No shows after" (Daniel 2026-12-01): from the cutoff until the morning nothing new starts.
 app.isLate = () => tooLate(app.settings, new Date(), app.lateOverride);
@@ -218,10 +223,14 @@ async function boot() {
   app.playui = createPlayUI(app);
 
   // Her first tap anywhere: start the AudioContext and unlock the persistent <video> (spec 2.5, P §2).
-  const unlock = () => {
+  const unlock = (e) => {
     app.sound.unlock();
     try { app.player.unlock(); } catch { /* player decides */ }
     document.removeEventListener('pointerdown', unlock, true);
+    // A clip asked for before there was any sound (the "too late" screen on a cold open; review app-v13 S11) plays
+    // on her first touch, if that screen is still up. A tap on Pom says it anyway, so skip it then.
+    const pending = app.pendingSpeak; app.pendingSpeak = null;
+    if (pending === 'ui.toolate' && app.isLate() && !e?.target?.closest?.('.late-pom')) app.speak(pending);
   };
   document.addEventListener('pointerdown', unlock, true);
 
@@ -250,7 +259,8 @@ async function boot() {
   // Bedtime and the "No shows after" time switch only when nothing plays; checked every 30 s.
   let wasLate = app.isLate();
   setInterval(() => {
-    if (app.playing) return;
+    // Not while a card is up (the break card or the reason card goes to the good night screen itself; S3).
+    if (app.playing || document.getElementById('overlay')?.classList.contains('open')) return;
     const late = app.isLate(), lateChanged = late !== wasLate;
     wasLate = late;
     if (app.checkBedtime() || (lateChanged && !app.parentOpen)) render();

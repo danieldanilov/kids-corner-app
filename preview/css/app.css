@@ -304,9 +304,29 @@ svg { display: block; }
 .parent .not-working li { display: block; padding: 12px 0; line-height: 1.45; }
 .parent .not-working li .btn { margin: 8px 8px 0 0; }
 .fail-pom .pom { width: 150px; height: 150px; }
-.fail-title { margin: 12px 0 8px; font: 800 var(--fs-title)/1.25 var(--font); color: var(--ink-2); }
+/* Title and codes in full ink (review app-v13 M2: --ink-2 fell under 4.5:1 on the category tints). */
+.fail-title { margin: 12px 0 8px; font: 800 var(--fs-title)/1.25 var(--font); color: var(--ink); }
 .fail-why { margin: 0 0 14px; font: 900 var(--fs-display)/1.25 var(--font); }
-.fail-code { margin: 0; font: 700 var(--fs-code)/1.4 ui-monospace, Menlo, monospace; color: var(--ink-2); overflow-wrap: anywhere; }
+.fail-code { margin: 0; font: 700 var(--fs-hint)/1.4 ui-monospace, Menlo, monospace; color: var(--ink); overflow-wrap: anywhere; }
+
+/* The shared progress strip (Daniel 2026-12-01): Pom walks along the track to the house; the video starts when Pom
+   gets there. Drawn under every toy, never tappable, so the bottom band stays free of targets. */
+.toy-progress { position: absolute; left: 170px; right: 170px; bottom: 22px; height: 96px; z-index: 5; pointer-events: none; --p: 0; }
+.toy-progress .tp-track { position: absolute; left: 0; right: 78px; bottom: 18px; height: 20px; border-radius: var(--r-pill); background: var(--strip-track); box-shadow: inset 0 0 0 3px var(--strip-edge); }
+.toy-progress .tp-fill { height: 100%; width: calc(var(--p) * 100%); min-width: 20px; border-radius: var(--r-pill); background: var(--strip-fill); }
+.toy-progress .tp-home { position: absolute; right: 0; bottom: 4px; width: 66px; height: 66px; border-radius: 50%; background: var(--strip-track); display: grid; place-items: center; color: var(--strip-home-ink); }
+.toy-progress .tp-home svg { width: 40px; height: 40px; }
+.toy-progress .tp-pom { position: absolute; bottom: 30px; left: calc(var(--p) * (100% - 78px) - 36px); width: 72px; height: 72px; }
+.toy-progress .tp-pom .pom { width: 72px; height: 72px; animation: tp-walk var(--t-walk) ease-in-out infinite alternate; }
+@keyframes tp-walk { from { transform: translateY(0) rotate(-3deg); } to { transform: translateY(-7px) rotate(3deg); } }
+[data-motion="reduced"] .toy-progress .tp-pom .pom { animation: none; }
+/* The break card's ball (Daniel 2026-12-01): Pom bounces a ball, silently. */
+.ball-play { position: relative; }
+.ball-play .ball { position: absolute; left: calc(100% - 40px); bottom: 24px; width: 78px; height: 78px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, var(--ball-hi), var(--ball) 58%, var(--ball-lo)); box-shadow: inset -6px -8px 0 var(--ball-shade); animation: ball-bounce var(--t-ball) infinite; }
+@keyframes ball-bounce { 0% { transform: translateY(0) scale(1.12, .86); animation-timing-function: ease-out; } 12% { transform: translateY(-20px) scale(1); animation-timing-function: ease-out; } 50% { transform: translateY(-210px) scale(1); animation-timing-function: ease-in; } 100% { transform: translateY(0) scale(1.12, .86); } }
+.ball-play .pom { animation: pom-watch var(--t-ball) ease-in-out infinite; }
+@keyframes pom-watch { 0%, 100% { transform: rotate(0) translateY(0); } 50% { transform: rotate(5deg) translateY(-8px); } }
+[data-motion="reduced"] .ball-play .ball, [data-motion="reduced"] .ball-play .pom { animation: none; }
 /* Subtitles drawn by the app (subtitles.js): centred above the bottom edge, whatever the file asks for. */
 #kc-subs { position: absolute; left: 6%; right: 6%; bottom: 7%; text-align: center; pointer-events: none; color: var(--on-video); font: 800 var(--fs-display)/1.4 var(--font); }
 #kc-subs[hidden], #player.youtube #kc-subs { display: none; }

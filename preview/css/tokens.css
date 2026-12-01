@@ -58,6 +58,11 @@
   --t-quick: 200ms; --t-short: 300ms; --t-controls: 400ms; --t-nod: 500ms; --t-fade-slow: 600ms;
   --t-arm-up: .3s; --t-arm-wiggle: .7s; --t-pill: .8s; --t-wave: .9s;
   --t-bedtime: 2s; --t-hold: 3s; --t-dim: 3s; --t-breath: 4s; --t-breath-night: 8s; --t-drift: 20s;
+  --t-walk: .45s; --t-ball: 1.2s;   /* Pom walking along the progress strip; the break card's bouncing ball */
+
+  /* the loading strip under every toy, and the break card's ball (Daniel 2026-12-01) */
+  --strip-track: rgba(0,0,0,.35); --strip-edge: rgba(255,255,255,.55); --strip-fill: #FFE7A3; --strip-home-ink: #FFF7EA;
+  --ball-hi: #FFE1D4; --ball: #E8736A; --ball-lo: #C9564F; --ball-shade: rgba(0,0,0,.12);
 
   /* grid (spec 1) */
   --gutter: 32px;
@@ -67,6 +72,7 @@
   --paper: #FFF7EA; --paper-2: #F6E8D3; --card: #FFFFFF; --ink: #2B2541; --ink-2: #6A6380;
   --lip: rgba(43,37,65,.16); --border: #FFFFFF; --focus: #2B2541; --srch-lip: #D8CCB8;
   --ok: #1B6149; --warn: #903E1B; --amber: #724F00; --switch-on: #41A684;   /* 6:1 or more on paper, paper-2 and card */
+  --strip-track: rgba(43,37,65,.28); --strip-edge: rgba(255,255,255,.85); --strip-fill: #F2A33A; --strip-home-ink: #FFFFFF;
   color-scheme: light;
 }
 :root[data-theme="bedtime"] {   /* bedtime (spec 8.1 v8): darker and warmer than dark, whichever theme is chosen */

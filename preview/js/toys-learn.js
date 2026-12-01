@@ -245,6 +245,7 @@ export const LEARN_TOYS = {
     return {
       set() {},
       handoff(done) { t.clear(); closeInto(root, ctl.finish, () => $('.lt-board', sv), 'rect', done); },
+      destroy: t.clear,
     };
   },
 
@@ -290,6 +291,7 @@ export const LEARN_TOYS = {
     return {
       set() {},
       handoff(done) { t.clear(); closeInto(root, () => { ctl.finish(); root.classList.add('lt-whole'); }, () => $('.lt-frame', sv), 'rect', done); },
+      destroy: t.clear,
     };
   },
 
@@ -327,6 +329,7 @@ export const LEARN_TOYS = {
         closeInto(root, () => apples.forEach((a, i) => { const r = counter.tap(i); if (r?.fresh) mark(a, r.number); }),
           () => $('.lt-fruit', apples.find(a => counter.numberOf(+a.dataset.i) === 10) || apples[9]), 'circle', done);
       },
+      destroy: t.clear,
     };
   },
 
@@ -397,6 +400,7 @@ export const LEARN_TOYS = {
           requestAnimationFrame(run);
         }, () => $('.lt-wall', sv), 'rect', done);
       },
+      destroy: t.clear,
     };
   },
 };

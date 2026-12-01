@@ -1,12 +1,13 @@
 // Loading toys (spec 5): ported from the Designer's prototype (design/mockup.html), wired to the real
-// player progress. One fixed toy per home category; the Sleepy Moon for everything at bedtime.
+// player progress, plus the learning toys in toys-learn.js. Daniel 2026-12-01: a random toy from the whole pool on
+// each load, never the same twice in a row; no toy at bedtime or for the Bedtime category.
 // Each toy: set(p) for real progress 0..1, optional loop(on) when the player can't report a fraction,
-// and handoff(done) for the match cut into the video playing underneath.
+// and handoff(done) for the match cut into the video playing underneath (about 1.5 s).
 import { pom } from './art.js';
 import { esc } from './html.js';
-
-export const TOY_FOR = { shows: 'owl', movies: 'curtain', bedtime: 'moon', youtube: 'bubbles', music: 'bubbles', learn: 'bubbles', stories: 'sunflower', russian: 'jelly', british: 'train' };
-export const toyFor = (cat, bedtime) => bedtime ? 'moon' : (TOY_FOR[cat] || 'owl');
+import { $, $$, tone, onTap, retrigger, stage, revealFrom, setToyContext, TONE_GAP_MS, toneAllowed } from './toy-kit.js';
+import { LEARN_TOYS } from './toys-learn.js';
+export { TONE_GAP_MS, toneAllowed };
 
 // Display value eases toward the reported value (max 0.6/s) and never moves backwards (spec 5.4).
 export function easeProgress(shown, target, dtSec) {
@@ -14,33 +15,7 @@ export function easeProgress(shown, target, dtSec) {
   return Math.min(target, shown + 0.6 * dtSec);
 }
 
-const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
-let SOUND = null, REVEAL = null;
-const audio = () => {};
 const under = () => {};
-// One voice per element (review S2): a new tap on the same element within 250 ms makes no new tone,
-// and a later tap fades out that element's previous tone first. The movement can still restart.
-export const TONE_GAP_MS = 250;
-export const toneAllowed = (lastAt, now) => lastAt == null || now - lastAt >= TONE_GAP_MS;
-let TAPPED = null;          // the element whose tap handler is running
-// tone(freq | [freqs], {dur, type, gap}): fixed pitches through the app's effects gain.
-function tone(freqs, { dur = 0.22, type = 'sine', gap = 0.11 } = {}) {
-  const el = TAPPED, now = performance.now();
-  if (el) {
-    if (!toneAllowed(el._toneAt, now)) return;
-    el._toneAt = now;
-    (el._voices || []).forEach(v => v?.fade());
-    el._voices = [];
-  }
-  [].concat(freqs).forEach((f, i) => {
-    const t = setTimeout(() => { const v = SOUND?.tone(f, type, dur); if (el && v) el._voices.push(v); }, i * gap * 1000);
-    if (el) el._voices.push({ fade: () => clearTimeout(t) });
-  });
-}
-const revealFrom = (el, done, shape) => REVEAL(el, done, shape);
-function stage(inner) { return `<svg class="stage" viewBox="0 0 1000 1000">${inner}</svg>`; }
-function onTap(root, sel, fn) { $$(sel, root).forEach(el => el.addEventListener('pointerdown', (e) => { e.preventDefault(); audio(); TAPPED = el; try { fn(el, e); } finally { TAPPED = null; } })); }
-function retrigger(el, cls, ms) { el.classList.remove(cls); void el.getBoundingClientRect(); el.classList.add(cls); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove(cls), ms); }
 const TOYS = {
  owl(root){ root.innerHTML=`<div class="toy-bg owl-sky owl-sky-l"></div>`+stage(`
    <g class="leaf" data-n="0"><ellipse cx="200" cy="700" rx="80" ry="40" fill="#5FA35A"/><circle class="hot" cx="200" cy="700" r="85"/></g>
@@ -58,28 +33,14 @@ const TOYS = {
   onTap(sv,'.owl .hot',()=>{retrigger($('.owl',sv),'ruffle',520);tone([392,330],{gap:.18,dur:.25});});
   onTap(sv,'.leaf',(el)=>{retrigger(el,'wig',520);tone(el.dataset.n==='0'?220:247,{type:'triangle',dur:.18});});
   return {set(p){$$('.lid',sv).forEach(l=>l.style.transform=`scaleY(${1-.92*p})`);},
-   handoff(done){under();root.classList.add('owl-go');setTimeout(done,1200);}};},
+   handoff(done){under();root.classList.add('owl-go');setTimeout(done,1500);}};},
 
  curtain(root,item){ root.innerHTML=`<div class="cur l"><span class="rope"></span><span class="cur-hit"></span></div><div class="peek">${pom()}</div><div class="cur r"><span class="rope"></span><span class="cur-hit"></span></div><div class="valance"></div><div class="bulbs">${'<i class="bulb"></i>'.repeat(7)}</div>`;
   onTap(root,'.cur',el=>{retrigger(el,'sway',620);tone(220,{dur:.3});});
   onTap(root,'.peek',el=>{el.classList.add('out');retrigger($('.pom',el),'wave',900);tone([330,392],{gap:.12});clearTimeout(el._o);el._o=setTimeout(()=>el.classList.remove('out'),1100);});
   return {set(p){$$('.bulb',root).forEach((b,i)=>b.classList.toggle('on',p>=(i+1)/7-.001));},
    loop(on){$('.bulbs',root).classList.toggle('loop',on);},
-   handoff(done){under();root.classList.add('cur-go');setTimeout(done,1100);}};},
-
- moon(root){ const stars=[[160,180],[840,160],[120,560],[880,520],[300,790],[720,805]];
-  root.innerHTML=`<div class="toy-bg moon-sky"></div>`+stage(`
-   ${stars.map(([x,y],i)=>`<g class="star" data-n="${i}"><circle class="glow" cx="${x}" cy="${y}" r="95" fill="url(#sg)"/><path class="sp" transform="translate(${x} ${y})" d="M0-48 13-15 48-12 21 10 30 46 0 26-30 46-21 10-48-12-13-15z" fill="#E9E2B8" stroke="#E9E2B8" stroke-width="8" stroke-linejoin="round"/><circle class="hot" cx="${x}" cy="${y}" r="85"/></g>`).join('')}
-   <defs><radialGradient id="sg"><stop offset="0" stop-color="#FFF6C8" stop-opacity=".9"/><stop offset="1" stop-color="#FFF6C8" stop-opacity="0"/></radialGradient>
-    <clipPath id="mL"><circle cx="445" cy="440" r="26"/></clipPath><clipPath id="mR"><circle cx="555" cy="440" r="26"/></clipPath></defs>
-   <circle cx="500" cy="470" r="190" fill="#F3EFD6"/><circle cx="430" cy="380" r="26" fill="#E6E0BF"/><circle cx="590" cy="560" r="34" fill="#E6E0BF"/>
-   <circle cx="445" cy="440" r="26" fill="#2B2541"/><circle cx="555" cy="440" r="26" fill="#2B2541"/>
-   <rect class="mlid" clip-path="url(#mL)" x="417" y="412" width="56" height="56" fill="#F3EFD6"/><rect class="mlid" clip-path="url(#mR)" x="527" y="412" width="56" height="56" fill="#F3EFD6"/>
-   <path d="M465 520q35 25 70 0" stroke="#2B2541" stroke-width="9" fill="none" stroke-linecap="round"/><ellipse cx="410" cy="500" rx="22" ry="13" fill="#F2C9B8"/><ellipse cx="590" cy="500" rx="22" ry="13" fill="#F2C9B8"/>`);
-  onTap(root,'.star',el=>{ if(el._lit)return; el._lit=1; el.classList.add('lit'); setTimeout(()=>el.classList.remove('lit'),1000); setTimeout(()=>el._lit=0,2000); });
-  return {set(p){$$('.mlid',root).forEach(l=>l.style.transform=`scaleY(${p})`);},
-   loop(on){root.classList.toggle('moonloop',on);},
-   handoff(done){under();root.classList.add('moon-go');setTimeout(done,1500);}};},
+   handoff(done){under();root.classList.add('cur-go');setTimeout(done,1500);}};},
 
  bubbles(root){ const B=[[330,330,105,'#FFD6E3',392],[560,250,95,'#D9F2FF',440],[780,360,115,'#FFF0C2',494],[420,600,100,'#DFF7E9',523],[660,620,110,'#E9E1FF',587],[860,700,90,'#FFE1D4',659]];
   root.innerHTML=`<div class="toy-bg bub-sky"></div>`+stage(`
@@ -94,7 +55,7 @@ const TOYS = {
   const wf=$('.wandfill',root);
   return {set(p){wf.setAttribute('y',290-300*p);},
    loop(on){wf.classList.toggle('wandloop',on); if(on) wf.setAttribute('y',90);},
-   handoff(done){root.classList.add('bub-go');setTimeout(()=>revealFrom($('.bigbub circle',root),done),500);}};},
+   handoff(done){root.classList.add('bub-go');setTimeout(()=>revealFrom($('.bigbub circle',root),done),600);}};},
 
  sunflower(root,item){ const poster=item.poster||'';
   root.innerHTML=`<div class="toy-bg sun-bg"></div>`+stage(`
@@ -114,7 +75,7 @@ const TOYS = {
   onTap(sv,'.canhot',tip); onTap(sv,'.pothot',tip);
   return {set(p){$('.stem',sv).style.transform=`scaleY(${.15+.85*p})`; $('.flower',sv).style.transform=`translateY(${(1-p)*.85*380}px)`;
      const lx=$$('.leafx',sv); lx[0].classList.toggle('on',p>=.4); lx[1].classList.toggle('on',p>=.7);},
-   handoff(done){root.classList.add('sun-go');const pe=$('.petals',sv),t0=performance.now();const st=()=>{const k=Math.min(1,(performance.now()-t0)/300);pe.setAttribute('transform',`scale(${.55+.45*(1-(1-k)*(1-k))})`);if(k<1)requestAnimationFrame(st);};requestAnimationFrame(st);$('.fimg',sv).setAttribute('opacity','1');setTimeout(()=>revealFrom($('.flower circle',sv),done),350);}};},
+   handoff(done){root.classList.add('sun-go');const pe=$('.petals',sv),t0=performance.now();const st=()=>{const k=Math.min(1,(performance.now()-t0)/300);pe.setAttribute('transform',`scale(${.55+.45*(1-(1-k)*(1-k))})`);if(k<1)requestAnimationFrame(st);};requestAnimationFrame(st);$('.fimg',sv).setAttribute('opacity','1');setTimeout(()=>revealFrom($('.flower circle',sv),done),550);}};},
 
  jelly(root){ const J=[[330,800,'#F59A9A',247],[450,830,'#FFD064',277],[570,815,'#8F91E4',311],[680,790,'#7CC4F0',330],[500,720,'#A8D56E',370]];
   root.innerHTML=`<div class="toy-bg jelly-bg"></div>`+stage(`
@@ -126,7 +87,7 @@ const TOYS = {
   onTap(root,'.blob',el=>{retrigger(el,'squish',620);tone(+el.dataset.f,{type:'triangle',dur:.2});});
   const w=$('.water',root);
   return {set(p){w.style.transform=`translateY(${(1-p)*560+40}px)`;},
-   handoff(done){w.style.transform='translateY(0)';setTimeout(()=>revealFrom($('circle',$('.stage',root)),done),250);}};},
+   handoff(done){w.style.transform='translateY(0)';setTimeout(()=>revealFrom($('circle',$('.stage',root)),done),550);}};},
 
  train(root){ root.innerHTML=`<div class="toy-bg train-bg"></div>`+stage(`
    <rect x="-400" y="742" width="1800" height="14" fill="#8D6E5A"/>${Array.from({length:30},(_,k)=>`<rect x="${-400+k*62}" y="756" width="34" height="14" fill="#A3846E"/>`).join('')}
@@ -144,31 +105,58 @@ const TOYS = {
    handoff(done){root.classList.add('train-go');setTimeout(()=>revealFrom($('.win',root),done,'rect'),600);}};},
 };
 
-// Mount a toy into host. Returns { setProgress(f|null), handoff(ms) -> Promise, destroy() }.
-export function mountToy(host, name, { sound, reduced, item = {}, reveal }) {
-  SOUND = sound;
-  REVEAL = reveal;
+Object.assign(TOYS, LEARN_TOYS);
+
+// The pool every load draws from: every toy, the old ones and the learning ones.
+export const TOY_POOL = Object.keys(TOYS);
+// No toy at bedtime or for the Bedtime category (null: a plain screen); otherwise a random toy, never the last one.
+export function pickToy({ bedtime = false, cat = '', last = null, pool = TOY_POOL, rand = Math.random } = {}) {
+  if (bedtime || cat === 'bedtime') return null;
+  const choices = pool.length > 1 ? pool.filter(n => n !== last) : pool;
+  return choices[Math.min(choices.length - 1, Math.floor(rand() * choices.length))] ?? null;
+}
+// A long wait (a conversion on the iPad) gets a second, different toy once, 30 s in, never under her finger.
+export const SECOND_TOY_MS = 30000;
+export const wantsSecondToy = ({ shownMs, swapped, fingerDown }) => !swapped && !fingerDown && shownMs >= SECOND_TOY_MS;
+
+// Mount a toy into host. Returns { setProgress(f|null), handoff() -> Promise, destroy() }.
+export function mountToy(host, name, { sound, reduced, item = {}, reveal, onProgress = () => {} }) {
+  setToyContext({ sound, reveal });
   host.innerHTML = '<div class="mtoy"></div>';
   const root = host.firstElementChild;
+  root.dataset.toy = name;
   const toy = (TOYS[name] || TOYS.owl)(root, item);
   let shown = 0, target = null, last = performance.now(), raf = 0, alive = true, looping = false;
+  const show = (v) => { shown = v; toy.set(v); onProgress(v); };
   const setLoop = (on) => { if (looping !== on) { looping = on; toy.loop?.(on); } };
   const frame = (now) => {
     if (!alive) return;
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     if (target == null) setLoop(true);
-    else { setLoop(false); const next = easeProgress(shown, target, dt); if (next !== shown) { shown = next; toy.set(shown); } }
+    else { setLoop(false); const next = easeProgress(shown, target, dt); if (next !== shown) show(next); }
     raf = requestAnimationFrame(frame);
   };
-  toy.set(0);
+  show(0);
   raf = requestAnimationFrame(frame);
   return {
     el: root,
     setProgress(f) { if (f == null) return; target = Math.max(target ?? 0, Math.min(1, f)); },
     get shown() { return shown; },
+    // Progress always reaches full before the video shows (Daniel 2026-12-01): a quick fill to 1, then the toy's
+    // own hand-off into the video.
     handoff() {
-      setLoop(false); shown = 1; toy.set(1);
-      return new Promise((res) => { if (reduced) res(); else setTimeout(() => toy.handoff(res), 200); });
+      setLoop(false); target = 1;
+      const from = shown, t0 = performance.now(), fill = reduced ? 0 : Math.round(450 * (1 - from));
+      return new Promise((res) => {
+        const step = () => {
+          if (!alive) return res();
+          const k = fill ? Math.min(1, (performance.now() - t0) / fill) : 1;
+          show(from + (1 - from) * k);
+          if (k < 1) { requestAnimationFrame(step); return; }
+          if (reduced) res(); else setTimeout(() => toy.handoff(res), 150);
+        };
+        step();
+      });
     },
     destroy() { alive = false; cancelAnimationFrame(raf); host.innerHTML = ''; },
   };

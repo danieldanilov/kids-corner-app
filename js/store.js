@@ -7,8 +7,9 @@ export const DEFAULT_SETTINGS = {
   motion: 'auto',            // 'auto' follows the iPad, 'reduced', 'normal'
   theme: 'dark',             // 'dark' (default, spec 2.1 v8) or 'light'; bedtime has its own look either way
   limits: { dailyMinutes: 0, showsMode: 'off', showsPerDay: 0, movieAtLimit: 'finish' },
-  bedtime: { manual: false, start: '', end: '', oneStory: false },
+  bedtime: { manual: false, start: '', end: '', oneStory: false, cutoff: '', morning: '06:00' },   // cutoff: "No shows after", '' is off
   hidden: [],                // title ids hidden from her
+  hiddenVideos: [],          // single episodes, videos, songs and lessons hidden from her
   pinned: [],                // title ids pinned to My shows
   newRow: [],                // titles a parent put in New: {id, type, name, poster, posterShape}
   workerUrl: 'https://resolver.kidscorner-app.workers.dev',
@@ -133,11 +134,11 @@ export function cleanSettings(val, cur, path = '') {
   for (const k of Object.keys(cur)) {
     const p = path ? `${path}.${k}` : k, c = cur[k], v = val?.[k];
     if (v === undefined) out[k] = c;
-    else if (p === 'hidden' || p === 'pinned') out[k] = Array.isArray(v) && v.every(isStr) ? v : c;
+    else if (p === 'hidden' || p === 'pinned' || p === 'hiddenVideos') out[k] = Array.isArray(v) && v.every(isStr) ? v : c;
     else if (p === 'newRow') out[k] = Array.isArray(v) ? v.filter(t => plainObj(t) && isStr(t.id)).map(t => pickStrings(t, ['id', 'type', 'name', 'poster', 'posterShape'])) : c;
     else if (plainObj(c)) out[k] = plainObj(v) ? cleanSettings(v, c, p) : c;
     else if (ENUMS[p]) out[k] = ENUMS[p].includes(v) ? v : c;
-    else if (p === 'bedtime.start' || p === 'bedtime.end') out[k] = v === '' || (isStr(v) && CLOCK.test(v)) ? v : c;
+    else if (['bedtime.start', 'bedtime.end', 'bedtime.cutoff', 'bedtime.morning'].includes(p)) out[k] = v === '' || (isStr(v) && CLOCK.test(v)) ? v : c;
     else out[k] = typeof v === typeof c && (typeof v !== 'number' || (Number.isFinite(v) && v >= 0)) ? v : c;
   }
   return out;

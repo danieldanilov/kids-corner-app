@@ -289,14 +289,28 @@ svg { display: block; }
 .toy-host { position: absolute; inset: 0; overflow: hidden; }
 .toy-back { position: absolute; top: 24px; left: var(--gutter); z-index: 10; }
 
-/* ---------- cards: goodbye, sleeping, how many ---------- */
-:root[data-theme="light"] .goodbye, :root[data-theme="light"] .sleeping-card { background: var(--c, var(--c-shows)); }
-:root[data-theme="bedtime"] .goodbye, :root[data-theme="bedtime"] .sleeping-card { background: color-mix(in oklab, var(--bye-bedtime-tint) 22%, var(--bye-bedtime-base)); }
+/* ---------- cards: the break card, the reason card, how many ---------- */
+:root[data-theme="light"] .goodbye, :root[data-theme="light"] .fail-card { background: var(--c, var(--c-shows)); }
+:root[data-theme="bedtime"] .goodbye, :root[data-theme="bedtime"] .fail-card { background: color-mix(in oklab, var(--bye-bedtime-tint) 22%, var(--bye-bedtime-base)); }
 #overlay { position: fixed; inset: 0; z-index: 30; display: none; }
 #overlay.open { display: block; }
-.goodbye, .sleeping-card { position: absolute; inset: 0; background: color-mix(in oklab, var(--c, var(--c-shows)) 38%, var(--bye-base));   /* dark: a deep tint (spec 2.1 v8) */ display: grid; place-items: center; animation: fade-in var(--t-fade-slow); }
+.goodbye, .fail-card { position: absolute; inset: 0; background: color-mix(in oklab, var(--c, var(--c-shows)) 38%, var(--bye-base));   /* dark: a deep tint (spec 2.1 v8) */ display: grid; place-items: center; animation: fade-in var(--t-fade-slow); }
 .goodbye-pom .pom { width: 300px; height: 300px; }
 .card-back { position: absolute; top: 24px; left: var(--gutter); }
+/* The reason card (Daniel 2026-12-01): what didn't play and why, in words a grown-up can read, the codes under them. */
+.fail-body { max-width: 780px; padding: 0 48px; text-align: center; color: var(--ink); }
+.fail-pom { display: flex; justify-content: center; }
+/* Not working (grown-ups): each entry stacked, the reason on its own line, the buttons under it. */
+.parent .not-working li { display: block; padding: 12px 0; line-height: 1.45; }
+.parent .not-working li .btn { margin: 8px 8px 0 0; }
+.fail-pom .pom { width: 150px; height: 150px; }
+.fail-title { margin: 12px 0 8px; font: 800 var(--fs-title)/1.25 var(--font); color: var(--ink-2); }
+.fail-why { margin: 0 0 14px; font: 900 var(--fs-display)/1.25 var(--font); }
+.fail-code { margin: 0; font: 700 var(--fs-code)/1.4 ui-monospace, Menlo, monospace; color: var(--ink-2); overflow-wrap: anywhere; }
+/* Subtitles drawn by the app (subtitles.js): centred above the bottom edge, whatever the file asks for. */
+#kc-subs { position: absolute; left: 6%; right: 6%; bottom: 7%; text-align: center; pointer-events: none; color: var(--on-video); font: 800 var(--fs-display)/1.4 var(--font); }
+#kc-subs[hidden], #player.youtube #kc-subs { display: none; }
+#kc-subs span { padding: 2px 14px; border-radius: var(--r-pill); background: var(--pill); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .howmany { position: absolute; inset: 0; background: var(--paper); display: flex; align-items: center; justify-content: center; gap: 48px; }
 .howmany-btn { width: 220px; height: 220px; border-radius: var(--r-sheet); background: var(--card); box-shadow: 0 6px 0 var(--lip); display: flex; align-items: center; justify-content: center; gap: 14px; }
 .howmany-btn span { width: 40px; height: 40px; border-radius: 50%; background: var(--ink); }

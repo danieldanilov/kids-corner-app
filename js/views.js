@@ -471,11 +471,19 @@ export function renderRest(view, app) {
   view.onclick = null;
 }
 
-export function renderGoodnight(view, app) {
-  view.className = 'screen goodnight';
+// The good night screen: after "one story" at bedtime, or from the "No shows after" time (late: "It's too late now.
+// It's time to go to sleep.", English then Russian, said once each time the screen comes up, and again on a tap on Pom).
+export function renderGoodnight(view, app, { late = false } = {}) {
+  const wasLate = view.classList.contains('late');   // a redraw of the same screen says nothing new
+  view.className = `screen goodnight${late ? ' late' : ''}`;
   view.innerHTML = `${lockHtml()}<div class="night-sky">
     <div class="moon-asleep"></div>${[[12, 18], [82, 14], [22, 70], [76, 62], [8, 46], [90, 40]].map(([x, y]) => `<span class="star" style="left:${x}%;top:${y}%"></span>`).join('')}
-    <div class="sleeper">${pom('sleep')}${CUSHION}</div></div>`;
+    <div class="sleeper${late ? ' late-pom' : ''}">${pom('sleep')}${CUSHION}</div></div>`;
+  if (late) {
+    view.onclick = (e) => { if (e.target.closest('.late-pom')) app.speak('ui.toolate'); };
+    if (!wasLate) app.speak('ui.toolate');
+    return;
+  }
   view.onclick = null;
   if (!app._saidGoodnight) { app._saidGoodnight = true; app.speak('ui.goodnight'); }
 }

@@ -112,80 +112,88 @@ export function applyBedtime(current, wanted, { playing }) {
   return playing ? current : wanted;
 }
 
-// Failures: titleId -> { videos: { videoId: at }, type }. Setup problems are not the title's fault.
-export const FAIL_TTL_MS = 7 * 86400000;
-export const SERIES_FAILS_TO_HIDE = 3;
-// Setup problems (no config, a rejected token or origin), an app bug, or a network blip: never the title's fault.
+// Setup problems (no config, a rejected token or origin), an app bug, or a network blip: shown as a grown-up hint.
 export const SETUP_RE = /^(not-configured|unauthorized|misconfigured|forbidden|no-player|app_token|torbox_auth|no_secrets|origin|bad_item|unexpected_host)$|^(cache_check|list|torrentio|setup|upstream)_|^http_5\d\d$|^(bad_response|network)$|_auth$|^yt_153|network|fetch|load failed|timed? ?out|offline|abort/i;
-// none_cached (streams, but not one ready on TorBox) is also exactly what a wrong TorBox key looks like, so it
-// counts against the title only once another TorBox title has played this session (keyProven); before that it's
-// a grown-up hint (Boss ruling).
+// none_cached (streams, but not one ready on TorBox) is also exactly what a wrong TorBox key looks like, so it's a
+// grown-up hint until another TorBox title has played this session (keyProven).
 export const isSetupReason = (r, { keyProven = false } = {}) => SETUP_RE.test(String(r)) || (String(r) === 'none_cached' && !keyProven);
 
-export function recordFailure(failed, item, reasons = [], now = Date.now(), { keyProven = false } = {}) {
-  if (reasons.some(r => isSetupReason(r, { keyProven }))) return failed;
-  const cur = failed[item.titleId] || { type: item.type, videos: {} };
-  const labels = item.label ? { ...(cur.labels || {}), [item.videoId]: item.label } : cur.labels;   // the grown-ups screen names it
-  return { ...failed, [item.titleId]: { ...cur, videos: { ...cur.videos, [item.videoId]: now }, ...(labels ? { labels } : {}) } };
+// The Not working log (Daniel 2026-12-01): nothing is hidden from her automatically. Every failure, setup ones
+// included, is kept by video with its latest reasons, first and last time and a count, until a grown-up clears it.
+// The newest NOT_WORKING_MAX entries are kept.
+export const NOT_WORKING_MAX = 200;
+export function logFailure(log, { titleId, videoId, type, label }, reasons = [], now = Date.now()) {
+  const cur = log?.[videoId];
+  const entry = { titleId, videoId, type, label: label || cur?.label || '', reasons: [...reasons].map(String).slice(0, 8),
+    first: cur?.first ?? now, last: now, count: (cur?.count || 0) + 1 };
+  const out = { ...(log || {}), [videoId]: entry };
+  const keys = Object.keys(out);
+  if (keys.length > NOT_WORKING_MAX) keys.sort((a, b) => out[a].last - out[b].last).slice(0, keys.length - NOT_WORKING_MAX).forEach(k => delete out[k]);
+  return out;
 }
-
-// Single hidden episodes and videos for the grown-ups screen, each with a name and its "Try again" ids. An episode of
-// a show hidden as a whole is left to that show's own line. nameOf(titleId) names records from before labels.
-export function hiddenEpisodes(failed, now = Date.now(), nameOf = () => null) {
-  const wholeTitles = hiddenByFailure(failed, now).titles, out = [];
+export const notWorkingList = (log) => Object.values(log || {}).map(e => ({ ...e, words: failureWords(e.reasons) })).sort((a, b) => b.last - a.last);
+export function clearNotWorking(log, videoId) {
+  if (videoId == null) return {};
+  const out = { ...(log || {}) }; delete out[videoId]; return out;
+}
+// Failures stored by the old hiding rule (titleId -> { videos: { videoId: at }, labels }) come in once.
+export function importOldFailures(log, failed) {
+  let out = { ...(log || {}) };
   for (const [titleId, f] of Object.entries(failed || {})) {
-    if (wholeTitles.has(titleId)) continue;
-    for (const [videoId, at] of Object.entries(f.videos || {})) {
-      if (now - at >= FAIL_TTL_MS) continue;
-      const se = /:(\d+):(\d+)$/.exec(videoId);
-      const label = f.labels?.[videoId] || `${nameOf(titleId) || titleId}${se ? ` S${se[1]}E${se[2]}` : ''}`;
-      out.push({ titleId, videoId, label, at });
+    for (const [videoId, at] of Object.entries(f?.videos || {})) {
+      if (out[videoId]) continue;
+      out = logFailure(out, { titleId, videoId, type: f.type, label: f.labels?.[videoId] || '' }, ['from_before'], at);
     }
   }
-  return out.sort((a, b) => b.at - a.at);
-}
-export function unfailVideo(failed, titleId, videoId) {
-  const f = failed?.[titleId];
-  if (!f) return failed;
-  const videos = { ...f.videos }; delete videos[videoId];
-  const out = { ...failed };
-  if (!Object.keys(videos).length) delete out[titleId];
-  else { const labels = { ...(f.labels || {}) }; delete labels[videoId]; out[titleId] = { ...f, videos, labels }; }
   return out;
 }
 
-// Every player that ever shipped (root or preview) before Torrentio's list was trusted: failures they stored hid
-// titles under the old name rules. The first run on any other player clears every stored failure once.
-export const OLD_NAME_RULE_PLAYERS = ['5a492093da', '36c9c28d4f', '2e7795822e', 'ecd9d4e284', 'e3d3135404', 'af750bc9f5', 'a0baf1e3b2', '8f912f2e92', '685b156f21', '53abfeffd5', '517bee287f', '3d002b56d0', '35128bb32b', '1b025cd682', '11f4a47db1'];
-export const shouldClearFailures = ({ playerHash, cleared }) => !cleared && !!playerHash && !OLD_NAME_RULE_PLAYERS.includes(playerHash);
-
-// Whether a failure counts against the content at all. YouTube: only when the player says the video is gone (its
-// verdict in failed-all's kind; older players: codes 2, 100, 101, 150); transient and setup errors never count.
-export function failureCounts(kind, { kind: verdict, reasons = [] } = {}) {
-  if (kind !== 'youtube') return true;
-  if (verdict) return verdict === 'gone';
-  return reasons.some(r => /^yt_(2|100|101|150)$/.test(String(r)));
+// What a failure means, in plain words for the card she sees and the grown-ups screen. The first reason that has
+// words decides; an unknown code shows as it is. The codes always show beside the words.
+const FAILURE_WORDS = [
+  [/^from_before$/, 'Recorded before reasons were kept'],
+  [/^(no_secrets|not-configured)$/, 'The Torrentio link or the app token is not set (Grown-ups, Connection)'],
+  [/^(torbox_auth|torrentio_auth)$/, 'TorBox rejected the TorBox key in the Torrentio link'],
+  [/^(app_token|origin|unauthorized|forbidden)$/, 'The resolver rejected the app token'],
+  [/^none_cached$/, "Torrentio found files, but they're not ready on TorBox"],
+  [/^(list_failed|torrentio_unreachable|list_http_\d+|setup_torrentio)$/, "Torrentio didn't answer"],
+  [/^list_empty$/, 'Torrentio returned no streams for this title'],
+  [/^(no_candidates|no_playable_candidate)$/, 'There were no streams that could be tried'],
+  [/^yt_153/, 'YouTube refused the player (the page sent no referrer)'],
+  [/^yt_(2|100|101|150)$/, 'YouTube says this video is gone, private, or not allowed in other apps'],
+  [/^yt_/, 'YouTube had a player error'],
+  [/^midplay:/, 'The video started, then stopped partway and could not go on'],
+  [/^(remux|append):/, "The file couldn't be repackaged for the iPad"],
+  [/^(unsupported_codec|audio_codec|needs_decoder|no_canplay)$/, "The iPad can't play this file's format"],
+  [/^(avi_no_index|no_video|broken)$/, 'The file is damaged or has no picture'],
+  [/^no-stream$/, "The story or video address couldn't be loaded"],
+  [/^audio_error$/, "The audio file couldn't be played"],
+  [/^(upstream_.*|http_5\d\d|bad_response|cache_check_.*)$/, 'A server on the way had a problem'],
+  [/^http_4\d\d$/, 'The server refused the file'],
+  [/network|fetch|load failed|timed? ?out|offline|abort/i, 'A network problem'],
+  [/^(no-player|no_yt_container|no_audio_element|bad_item|unexpected_host)$/, 'An app problem'],
+];
+export function failureWords(reasons = []) {
+  for (const r of reasons) { const hit = FAILURE_WORDS.find(([re]) => re.test(String(r))); if (hit) return hit[1]; }
+  return reasons.length ? String(reasons[0]) : 'No reason was recorded';
 }
 
-// Failures the old rule stored for channels, stories and collections (it hid whole channels, and kept transient
-// errors): dropped once, since what they were can't be told apart now.
-export function migrateFailures(failed) {
-  const out = {};
-  for (const [id, f] of Object.entries(failed || {})) if (f?.type === 'movie' || f?.type === 'series') out[id] = f;
-  return out;
+// "No shows after" (Daniel 2026-12-01): from the cutoff until the morning time (06:00 when unset), nothing new starts.
+// A grown-up's "Wake the app" lifts it until overrideUntil (a timestamp).
+export function tooLate(settings, now = new Date(), overrideUntil = 0) {
+  const b = settings?.bedtime || {};
+  const s = mins(b.cutoff), e = mins(b.morning) ?? 360;
+  if (s == null || s === e) return false;
+  if (overrideUntil && now.getTime() < overrideUntil) return false;
+  const t = now.getHours() * 60 + now.getMinutes();
+  return s < e ? t >= s && t < e : t >= s || t < e;
 }
-
-export function hiddenByFailure(failed, now = Date.now()) {
-  const titles = new Set(), videos = new Set();
-  for (const [titleId, f] of Object.entries(failed || {})) {
-    const live = Object.entries(f.videos || {}).filter(([, at]) => now - at < FAIL_TTL_MS).map(([v]) => v);
-    live.forEach(v => videos.add(v));
-    if (!live.length) continue;
-    // One video's failure never hides its channel, show or collection (QA bug 4): a movie is its own one item; a
-    // series needs three failed episodes; YouTube channels, stories and collections hide only the failed item.
-    if (f.type === 'movie' || (f.type === 'series' && live.length >= SERIES_FAILS_TO_HIDE)) titles.add(titleId);
-  }
-  return { titles, videos };
+// When the late window holding `now` ends: what "Wake the app" lifts it until.
+export function lateWindowEnd(settings, now = new Date()) {
+  const e = mins(settings?.bedtime?.morning) ?? 360;
+  const end = new Date(now); end.setHours(Math.floor(e / 60), e % 60, 0, 0);
+  if (end <= now) end.setDate(end.getDate() + 1);
+  return end.getTime();
 }
 
 // YouTube host for the embed: youtube-nocookie unless the grown-up switched on his own sign-in (Premium).

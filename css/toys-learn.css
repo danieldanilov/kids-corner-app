@@ -1,0 +1,62 @@
+/* Learning toys (src/js/toys-learn.js): shape sorter, picture puzzle, counting, draw the road. Illustrations with
+   their own palette like toys.css; every rule is scoped under .mtoy and lt-<toy> (or lt-learn for what they share). */
+
+/* Shared: the whole toy takes the finger (no page pan or callout); scenery, numbers and the done motif never take taps;
+   nothing takes taps once the hand-off starts. */
+.mtoy.lt-learn{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.mtoy.lt-learn .lt-bg{position:absolute;inset:0;pointer-events:none}
+.mtoy.lt-learn .lt-deco,.mtoy.lt-learn .lt-done,.mtoy.lt-learn .lt-badge,.mtoy.lt-learn text{pointer-events:none}
+.mtoy.lt-learn.lt-go{pointer-events:none}
+.mtoy.lt-learn .lt-piece,.mtoy.lt-learn .lt-apple,.mtoy.lt-learn .lt-car,.mtoy.lt-learn .lt-band{touch-action:none;cursor:pointer}
+
+/* Pieces: lift in the hand, glide home or back, settle with a small squash when they snap in. */
+.mtoy.lt-learn .lt-body{transition:transform .14s ease-out}
+.mtoy.lt-learn .lt-shadow{opacity:0;transition:opacity .14s ease-out}
+.mtoy.lt-learn .lt-lift .lt-body{transform:scale(1.08)}
+.mtoy.lt-learn .lt-lift .lt-shadow{opacity:.2}
+.mtoy.lt-learn .lt-glide{transition:transform .42s cubic-bezier(.3,.7,.3,1)}
+.mtoy.lt-learn .lt-glide.lt-placed{transition-duration:.18s}
+.mtoy.lt-learn .lt-snap .lt-body{animation:lt-snap .45s cubic-bezier(.34,1.56,.64,1)}
+@keyframes lt-snap{40%{transform:scale(.86)}}
+.mtoy.lt-learn .lt-hop{animation:lt-hop .45s ease-out}
+@keyframes lt-hop{35%{transform:translateY(-22px) scale(1.04)}70%{transform:translateY(3px)}}
+
+/* The done motif: soft stars fade up around the task over about half a second and fade away; the same every time. */
+.mtoy.lt-learn .lt-done{opacity:0}
+.mtoy.lt-learn .lt-done.on{animation:lt-done 1.5s ease-in-out}
+.mtoy.lt-learn .lt-done.on .lt-ds{animation:lt-pop 1.5s ease-out}
+@keyframes lt-done{0%{opacity:0}30%{opacity:1}65%{opacity:1}100%{opacity:0}}
+@keyframes lt-pop{0%{transform:scale(.4)}35%{transform:scale(1)}}
+
+/* Reduced motion: pieces jump instead of gliding and every reaction is a short brightness change. */
+[data-motion="reduced"] .mtoy.lt-learn .lt-glide,[data-motion="reduced"] .mtoy.lt-learn .lt-body{transition:none}
+[data-motion="reduced"] .mtoy.lt-learn .lt-lift .lt-body{transform:none;filter:brightness(1.12)}
+[data-motion="reduced"] .mtoy.lt-learn .lt-snap .lt-body,[data-motion="reduced"] .mtoy.lt-learn .lt-back .lt-body,[data-motion="reduced"] .mtoy.lt-learn .lt-hop{animation:none;filter:brightness(1.15)}
+[data-motion="reduced"] .mtoy.lt-learn .lt-done.on .lt-ds{animation:none}
+
+/* Shape sorter: a placed shape sits a little down in its hole. */
+.mtoy.lt-sorter .lt-bg{background:linear-gradient(#FFF1D6,#F6DDB4)}
+.mtoy.lt-sorter .lt-placed .lt-body{transform:scale(.94)}
+
+/* Picture puzzle: the white edge on each loose piece goes once the picture is whole. */
+.mtoy.lt-puzzle .lt-bg{background:linear-gradient(#ECE7FF,#D9D1F6)}
+.mtoy.lt-puzzle .lt-edge{transition:opacity .3s ease-out}
+.mtoy.lt-puzzle .lt-placed .lt-edge{opacity:.35}
+.mtoy.lt-puzzle.lt-whole .lt-edge{opacity:0}
+
+/* Counting: the number shows on each apple she has counted, and fades away when the toy starts again. */
+.mtoy.lt-count .lt-bg{background:linear-gradient(#E6F8F0,#CDEFE2)}
+.mtoy.lt-count .lt-badge{opacity:0;transition:opacity .3s ease-out}
+.mtoy.lt-count .lt-counted .lt-badge{opacity:1}
+.mtoy.lt-count .lt-num{font-family:inherit;font-weight:800}
+
+/* Draw the road: grass all round; at a restart the road and the car fade out and back in at the start. */
+.mtoy.lt-road .lt-bg{background:linear-gradient(#B4DC7A,#8CC257)}
+.mtoy.lt-road .lt-fill,.mtoy.lt-road .lt-car{transition:opacity .3s ease-in-out}
+.mtoy.lt-road.lt-fade .lt-fill,.mtoy.lt-road.lt-fade .lt-car{opacity:0}
+
+/* Dark theme (the app's default): the same night-scene treatment toys.css gives its backgrounds. */
+:root[data-theme="dark"] .mtoy.lt-sorter .lt-bg{background:linear-gradient(#2A2118,#3A2C1C)}
+:root[data-theme="dark"] .mtoy.lt-puzzle .lt-bg{background:linear-gradient(#1F1B3A,#2C2752)}
+:root[data-theme="dark"] .mtoy.lt-count .lt-bg{background:linear-gradient(#12302A,#1B4338)}
+:root[data-theme="dark"] .mtoy.lt-road .lt-bg{background:linear-gradient(#2F5527,#3F6B33)}

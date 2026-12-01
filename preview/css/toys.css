@@ -3,7 +3,7 @@
 
 .mtoy .toy-bg{position:absolute;inset:0}
 .mtoy .stage{position:absolute;left:50%;top:50%;width:min(100vw,100vh);height:min(100vw,100vh);transform:translate(-50%,-50%);overflow:visible}
-.mtoy .owl,.mtoy .leaf,.mtoy .lid,.mtoy .wing,.mtoy .mlid,.mtoy .bub,.mtoy .bb,.mtoy .puff,.mtoy .bigbub,.mtoy .stem,.mtoy .leafx,.mtoy .can,.mtoy .sprout,.mtoy .blob,.mtoy .car,.mtoy .puffc,.mtoy .drop,.mtoy .trainset,.mtoy .trainmove,.mtoy .station,.mtoy .water,.mtoy .flower{transform-box:fill-box}
+.mtoy .owl,.mtoy .leaf,.mtoy .lid,.mtoy .wing,.mtoy .bub,.mtoy .bb,.mtoy .puff,.mtoy .bigbub,.mtoy .stem,.mtoy .leafx,.mtoy .can,.mtoy .sprout,.mtoy .blob,.mtoy .car,.mtoy .puffc,.mtoy .drop,.mtoy .trainset,.mtoy .trainmove,.mtoy .station,.mtoy .water,.mtoy .flower{transform-box:fill-box}
 .mtoy .hot{fill:transparent;cursor:pointer}
 .mtoy .owl-sky{background:linear-gradient(#3E5C8A,#6E9FD0 60%,#9CCBEB)}
 .mtoy .owl{transform-origin:50% 60%}
@@ -48,15 +48,6 @@
 .mtoy.cur-go .valance,.mtoy.cur-go .bulbs{transform:translate(-50%,-140%)}
 .mtoy.cur-go .valance{transform:translateY(-140%)}
 .mtoy.cur-go .peek{opacity:0}
-.mtoy .moon-sky{background:radial-gradient(ellipse at 50% 30%,#262A66,#14163A 70%)}
-.mtoy .star .glow{opacity:0;transition:opacity 1s ease-in-out}
-.mtoy .star.lit .glow{opacity:.85}
-.mtoy .star .sp{transition:fill 1s}
-.mtoy .star.lit .sp{fill:#FFF6C8}
-.mtoy .mlid{transform-origin:50% 0%;transition:transform .3s linear}
-.mtoy.moon-go{opacity:0;transition:opacity 1.5s ease-in-out}
-.mtoy.moonloop .mlid{animation:mdrift 4s ease-in-out infinite}
-@keyframes mdrift{50%{transform:scaleY(.55)}}
 .mtoy .bub-sky{background:linear-gradient(#CFEBFF,#F4FBFF)}
 .mtoy .bub{animation:bob 4s ease-in-out infinite}
 .mtoy .bub:nth-child(2n){animation-duration:4.6s}
@@ -124,3 +115,21 @@
 :root[data-theme="dark"] .mtoy .sun-bg{background:linear-gradient(#2A2118,#3A2C1C)}
 :root[data-theme="dark"] .mtoy .jelly-bg{background:linear-gradient(#12302A,#1B4338)}
 :root[data-theme="dark"] .mtoy .train-bg{background:linear-gradient(#1D2944 0,#33476B 55%,#3F6B33 55.1%,#2F5527 100%)}
+/* The shared progress strip (Daniel 2026-12-01): Pom walks along the track to the house; the video starts when Pom
+   gets there. Drawn under every toy, never tappable, so the bottom band stays free of targets. */
+.toy-progress{position:absolute;left:170px;right:170px;bottom:22px;height:96px;z-index:5;pointer-events:none;--p:0}
+.toy-progress .tp-track{position:absolute;left:0;right:78px;bottom:18px;height:20px;border-radius:10px;background:rgba(0,0,0,.35);box-shadow:inset 0 0 0 3px rgba(255,255,255,.55)}
+.toy-progress .tp-fill{height:100%;width:calc(var(--p) * 100%);min-width:20px;border-radius:10px;background:#FFE7A3}
+.toy-progress .tp-home{position:absolute;right:0;bottom:4px;width:66px;height:66px;border-radius:50%;background:rgba(0,0,0,.35);display:grid;place-items:center;color:#FFF7EA}
+.toy-progress .tp-home svg{width:40px;height:40px}
+.toy-progress .tp-pom{position:absolute;bottom:30px;left:calc(var(--p) * (100% - 78px) - 36px);width:72px;height:72px}
+.toy-progress .tp-pom .pom{width:72px;height:72px;animation:tp-walk .45s ease-in-out infinite alternate}
+@keyframes tp-walk{from{transform:translateY(0) rotate(-3deg)}to{transform:translateY(-7px) rotate(3deg)}}
+[data-motion="reduced"] .toy-progress .tp-pom .pom{animation:none}
+/* The break card's ball (Daniel 2026-12-01): Pom bounces a ball, silently. */
+.ball-play{position:relative}
+.ball-play .ball{position:absolute;left:calc(100% - 40px);bottom:24px;width:78px;height:78px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#FFE1D4,#E8736A 58%,#C9564F);box-shadow:inset -6px -8px 0 rgba(0,0,0,.12);animation:ball-bounce 1.2s infinite}
+@keyframes ball-bounce{0%{transform:translateY(0) scale(1.12,.86);animation-timing-function:ease-out}12%{transform:translateY(-20px) scale(1);animation-timing-function:ease-out}50%{transform:translateY(-210px) scale(1);animation-timing-function:ease-in}100%{transform:translateY(0) scale(1.12,.86)}}
+.ball-play .pom{animation:pom-watch 1.2s ease-in-out infinite}
+@keyframes pom-watch{0%,100%{transform:rotate(0) translateY(0)}50%{transform:rotate(5deg) translateY(-8px)}}
+[data-motion="reduced"] .ball-play .ball,[data-motion="reduced"] .ball-play .pom{animation:none}

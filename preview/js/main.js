@@ -2,7 +2,7 @@
 // the grown-up gate and parent screen in parent.js.
 import { openStore } from './store.js';
 import { ALL_ROWS, loadCatalogs, homeCategories, languageOf, loadTitle, loadStream, defaultFetchJson, titleOrder } from './data.js';
-import { stageFor, homeSlots, migrateFailures, shouldClearFailures, rollUsage, todayKey, hiddenByFailure, bedtimeWanted, applyBedtime, needsHowMany, canStart, updateSeen, youtubeHostFor } from './rules.js';
+import { stageFor, homeSlots, importOldFailures, rollUsage, todayKey, tooLate, bedtimeWanted, applyBedtime, needsHowMany, canStart, updateSeen, youtubeHostFor } from './rules.js';
 import { guardConsole, secretValues, urlCarriesSecret } from './secrets.js';
 import { createSound } from './sound.js';
 import { createPlayback } from './playback.js';
@@ -17,7 +17,7 @@ const $ = (s, r = document) => r.querySelector(s);
 
 export const app = {
   store: null, sound: null, player: null, playui: null,
-  settings: null, usage: null, favs: [], progress: new Map(), failed: {}, catalogs: {}, home: {},
+  settings: null, usage: null, favs: [], progress: new Map(), notWorking: {}, lateOverride: 0, catalogs: {}, home: {},
   bedtime: false, playing: false, justEnded: null, parentOpen: false, rowStart: {},
   metaCache: new Map(), streamCache: new Map(), titleReady: new Map(), streamReady: new Map(),
 };
@@ -28,10 +28,11 @@ guardConsole(console, () => secretList);
 
 app.reduced = () => app.settings.motion === 'reduced' || (app.settings.motion !== 'normal' && matchMedia('(prefers-reduced-motion: reduce)').matches);
 
-app.hidden = () => {
-  const f = hiddenByFailure(app.failed);
-  return { titles: new Set([...app.settings.hidden, ...f.titles]), videos: f.videos, failedTitles: f.titles };
-};
+// Only what a grown-up hid: a failure never hides anything by itself (Daniel 2026-12-01; the Not working log).
+app.hidden = () => ({ titles: new Set(app.settings.hidden), videos: new Set(app.settings.hiddenVideos || []) });
+
+// "No shows after" (Daniel 2026-12-01): from the cutoff until the morning nothing new starts.
+app.isLate = () => tooLate(app.settings, new Date(), app.lateOverride);
 
 app.saveSettings = async (s) => {
   app.settings = s;
@@ -140,6 +141,7 @@ async function render() {
   }
   app.parentOpen = false;
   const u = app.today();
+  if (app.isLate()) return renderGoodnight(view, app, { late: true });
   if (app.settings.bedtime.oneStory && app.bedtime && u.goodnight) return renderGoodnight(view, app);
   if (!canStart(u, app.settings)) return renderRest(view, app);
   if (token !== renderToken) return;
@@ -188,12 +190,11 @@ async function boot() {
   // v1 ships without "how many shows" and daily time (no child-facing design yet): both stay off.
   app.settings.limits = { ...app.settings.limits, dailyMinutes: 0, showsMode: 'off', showsPerDay: 0 };
   app.usage = rollUsage(await app.store.getUsage(), todayKey());
-  app.failed = await app.store.getFailed();
-  if (!(await app.store.getKV('failuresV2'))) { app.failed = migrateFailures(app.failed); await app.store.saveFailed(app.failed); await app.store.setKV('failuresV2', true); }   // QA bug 4
-  // Shows hidden under the old name rules come back by themselves: the first run on a new player clears every stored
-  // failure once (rules.js, OLD_NAME_RULE_PLAYERS).
-  const playerHash = document.querySelector('meta[name="kc-player"]')?.content || '';
-  if (shouldClearFailures({ playerHash, cleared: !!(await app.store.getKV('failuresV3')) })) { app.failed = {}; await app.store.saveFailed({}); await app.store.setKV('failuresV3', true); }
+  // The Not working log; failures stored by the old hiding rule come into it once, and that store is emptied.
+  app.notWorking = (await app.store.getKV('notWorking')) || {};
+  const oldFailed = await app.store.getFailed();
+  if (Object.keys(oldFailed).length) { app.notWorking = importOldFailures(app.notWorking, oldFailed); await app.store.setKV('notWorking', app.notWorking); await app.store.saveFailed({}); }
+  app.lateOverride = (await app.store.getKV('lateOverride')) || 0;
   app.favs = await app.store.allFavs();
   for (const p of await app.store.allProgress()) app.progress.set(p.key, p);
   const secrets = await app.store.getSecrets();
@@ -246,7 +247,14 @@ async function boot() {
 
   window.addEventListener('hashchange', render);
   matchMedia('(prefers-reduced-motion: reduce)').addEventListener?.('change', applyLook);
-  setInterval(() => { if (!app.playing && app.checkBedtime()) render(); }, 30000);
+  // Bedtime and the "No shows after" time switch only when nothing plays; checked every 30 s.
+  let wasLate = app.isLate();
+  setInterval(() => {
+    if (app.playing) return;
+    const late = app.isLate(), lateChanged = late !== wasLate;
+    wasLate = late;
+    if (app.checkBedtime() || (lateChanged && !app.parentOpen)) render();
+  }, 30000);
 
   try {
     const loaded = await loadCatalogs(ALL_ROWS, { fetchJson: defaultFetchJson });

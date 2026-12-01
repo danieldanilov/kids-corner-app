@@ -1,9 +1,10 @@
-// The player flow (spec 4.5-4.7, 5, 7): loading moment with the category toy, the rail, pause screen,
-// stall state, goodbye card, sleeping card, limits at episode ends, progress, watch time and the play log.
+// The player flow (spec 4.5-4.7, 5, 7): loading moment with a random toy, the rail, pause screen, stall state,
+// the silent break card, the reason card, limits at episode ends, progress, watch time and the play log.
 import { playItemFor, kindOf, collectionData, collectionOf, titleClipId, COLLECTIONS, COLLECTION_TYPES } from './data.js';
-import { failureCounts, youtubeHostFor, isSetupReason, isFinished, canStart, isLastOne, addWatchTime, recordEpisodeEnd, onEpisodeEnd, onPlaybackTick, recordFailure, todayKey, transcodeTimes } from './rules.js';
+import { youtubeHostFor, isSetupReason, isFinished, canStart, isLastOne, addWatchTime, recordEpisodeEnd, onEpisodeEnd, onPlaybackTick, logFailure, failureWords, todayKey, transcodeTimes } from './rules.js';
 import { sanitizeReport, secretValues } from './secrets.js';
-import { mountToy, toyFor } from './toys.js';
+import { mountToy, pickToy, wantsSecondToy } from './toys.js';
+import { createSubtitles } from './subtitles.js';
 import { pom, ICONS, CHIP_ART } from './art.js';
 import { createAutoHide } from './controls.js';
 import { esc, cssUrl } from './html.js';
@@ -21,7 +22,13 @@ export function createPlayUI(app) {
   const layer = $('#player'), toyLayer = $('#toy-layer'), overlay = $('#overlay');
   const area = $('#video-area'), pauseEl = $('#pause-screen'), stallEl = $('#stall'), cover = $('#kc-cover');
   const rail = $('#rail');
+  const subs = createSubtitles($('#kc-video'), $('#kc-subs'));   // drawn centred by us (Daniel 2026-12-01)
   let ctx = null;            // { data, videos, index, item, session, ... }
+  let lastToy = null, toyFinger = false, stripAt = 0;
+  // A finger on the toy: the second toy never swaps in under it.
+  toyLayer.addEventListener('pointerdown', () => { toyFinger = true; }, true);
+  for (const t of ['pointerup', 'pointercancel']) toyLayer.addEventListener(t, () => { toyFinger = false; }, true);
+  const FAIL_CARD_MS = 12000;
   let wakeLock = null;
   // Full-screen player with controls that fade (spec v4, 4.5).
   const catcher = document.getElementById('touch-catcher');
@@ -149,8 +156,9 @@ export function createPlayUI(app) {
     layer.classList.remove('needs-tap', 'yt-ad', 'ad-paused', 'controls-hidden', 'paused', 'stalled', 'tap-guard');
     autoHide.setPlaying(false);
     document.getElementById('kc-yt').style.visibility = '';
+    subs.stop();
     if (!ctx) return;
-    clearTimeout(ctx.toyTimer); clearTimeout(ctx.stallTimer); clearTimeout(ctx.nightTimer);
+    clearTimeout(ctx.toyTimer); clearTimeout(ctx.stallTimer); clearTimeout(ctx.nightTimer); clearInterval(ctx.swapTimer);
     try { ctx.session.stop(); } catch { /* already stopped */ }
     ctx.toy?.destroy();
     toyLayer.classList.remove('open', 'fading');
@@ -160,7 +168,7 @@ export function createPlayUI(app) {
   // Start an item: called synchronously from her tap so the player can start inside the gesture.
   function start({ data, videos, index, from, fromKeep = false }) {
     const u = app.today();
-    if (!canStart(u, app.settings)) { app.render(); return; }
+    if (!canStart(u, app.settings) || app.isLate?.()) { app.render(); return; }   // "No shows after": the good night screen
     const v = videos[index];
     const item = itemFor(data, v);
     if ((item.kind === 'youtube' && !item.ytId) || (item.kind === 'audio' && !item.url)) {
@@ -189,10 +197,11 @@ export function createPlayUI(app) {
     const s = app.player.play(item, { startAt, youtubeHost: youtubeHostFor(app.settings), ...(yt ? { ytShield: true, ytAdMute: true } : {}) });   // the host switch applies from the next play
     ctx.session = s;
     app.playing = true;
+    if (item.kind === 'torbox') subs.start();
     if (item.kind === 'audio') { cover.innerHTML = `<div class="cover-art" data-cat="${cat}"><img src="${esc(item.artwork || data.title.poster || '')}" alt="" data-drop></div>`; setupMedia(item, data); wake(true); }
     else if (item.kind === 'torbox') wake(true);
 
-    // Loading moment: no toy under 1 s; from 1 s the category toy (Sleepy Moon at bedtime).
+    // Loading moment: no toy under 1 s; from 1 s a random toy (a plain screen at bedtime).
     ctx.toyTimer = setTimeout(() => showToy(ctx), 1000);
     if (isLastOne(u, app.settings)) app.speak('ui.lastone');
 
@@ -278,21 +287,48 @@ export function createPlayUI(app) {
     layer.style.zIndex = '25';
     layer.style.clipPath = layer.style.webkitClipPath = start;
     void layer.offsetWidth;
-    layer.style.transition = 'clip-path .6s ease-in-out, -webkit-clip-path .6s ease-in-out';
+    layer.style.transition = 'clip-path .9s ease-in-out, -webkit-clip-path .9s ease-in-out';
     requestAnimationFrame(() => { layer.style.clipPath = layer.style.webkitClipPath = end; });
-    setTimeout(() => { layer.style.transition = layer.style.clipPath = layer.style.webkitClipPath = layer.style.zIndex = ''; done(); }, 650);
+    setTimeout(() => { layer.style.transition = layer.style.clipPath = layer.style.webkitClipPath = layer.style.zIndex = ''; done(); }, 950);
   }
 
+  // The shared progress strip (Daniel 2026-12-01): Pom walks along a track to the house, and the video starts when
+  // Pom gets there, so it's plain she's waiting and nothing needs tapping. It never moves back, even across a toy swap.
+  const STRIP = `<div class="toy-progress" aria-hidden="true"><div class="tp-track"><div class="tp-fill"></div></div><div class="tp-home">${ICONS.home}</div><div class="tp-pom">${pom('day')}</div></div>`;
+  function setStrip(v) {
+    stripAt = Math.max(stripAt, Math.min(1, v || 0));
+    toyLayer.querySelector('.toy-progress')?.style.setProperty('--p', stripAt.toFixed(4));
+  }
+  function mountInto(c, name) {
+    lastToy = name;
+    toyLayer.dataset.toy = name;
+    c.toy = mountToy(toyLayer.querySelector('.toy-host'), name, { sound: app.sound, reduced: app.reduced(), item: { ...c.item, poster: c.item.artwork || c.data.title.poster }, reveal, onProgress: setStrip });
+    c.toyMountedAt = performance.now();
+    if (c.lastProgress != null) c.toy.setProgress(c.lastProgress);
+  }
   function showToy(c) {
     if (ctx !== c || c.ready || c.failed) return;
-    const name = toyFor(c.cat, app.bedtime);
-    toyLayer.dataset.toy = name;
+    // Bedtime and the Bedtime category: nothing but the back button (Daniel 2026-12-01).
+    const name = pickToy({ bedtime: app.bedtime, cat: c.cat, last: lastToy });
+    stripAt = 0;
     toyLayer.classList.add('open');
-    toyLayer.innerHTML = `<div class="toy-host"></div><button class="round-btn toy-back tapable" aria-label="back">${ICONS.back}</button>`;
-    c.toy = mountToy(toyLayer.querySelector('.toy-host'), name, { sound: app.sound, reduced: app.reduced(), item: { ...c.item, poster: c.item.artwork || c.data.title.poster }, reveal });
-    c.toyShownAt = performance.now();
-    if (c.lastProgress != null) c.toy.setProgress(c.lastProgress);
+    toyLayer.innerHTML = `<div class="toy-host"></div>${name ? STRIP : ''}<button class="round-btn toy-back tapable" aria-label="back">${ICONS.back}</button>`;
     toyLayer.querySelector('.toy-back').onclick = () => { app.effect('button'); leave('back-loading'); };
+    c.toyShownAt = performance.now();
+    if (!name) { toyLayer.dataset.toy = 'none'; return; }
+    mountInto(c, name);
+    setStrip(c.lastProgress || 0);
+    c.swapTimer = setInterval(() => maybeSwap(c), 500);
+  }
+  // A long wait (a conversion) gets one more, different toy 30 s in; progress carries over.
+  function maybeSwap(c) {
+    if (ctx !== c || !c.toy || c.ready || c.failed) { clearInterval(c.swapTimer); return; }
+    if (!wantsSecondToy({ shownMs: performance.now() - c.toyMountedAt, swapped: !!c.swapped, fingerDown: toyFinger })) return;
+    c.swapped = true; clearInterval(c.swapTimer);
+    const next = pickToy({ cat: c.cat, last: lastToy });
+    if (!next) return;
+    c.toy.destroy();
+    mountInto(c, next);
   }
 
   async function onReady(c) {
@@ -301,13 +337,21 @@ export function createPlayUI(app) {
     layer.classList.remove('needs-tap');
     clearTimeout(c.toyTimer);
     if (c.fromKeep) app.speak(titleClip(c));
+    clearInterval(c.swapTimer);
     if (c.toy) {
+      // A toy up under a second, or reduced motion: a quick fade. Otherwise progress fills to the end, then the
+      // toy's own hand-off into the video (about 1.5 s).
       const brief = performance.now() - c.toyShownAt < 1000;
-      const ms = brief || app.reduced() ? 400 : (app.bedtime ? 1500 : 1200);
-      if (brief || app.reduced()) { toyLayer.classList.add('fading'); toyLayer.style.setProperty('--fade', ms + 'ms'); await wait(ms); }
+      if (brief || app.reduced()) { setStrip(1); toyLayer.classList.add('fading'); toyLayer.style.setProperty('--fade', '400ms'); await wait(400); }
       else await c.toy.handoff();
       if (ctx !== c) return;
       c.toy.destroy(); c.toy = null;
+      toyLayer.classList.remove('open', 'fading');
+    } else if (toyLayer.classList.contains('open')) {
+      // The plain bedtime screen: no match cut, the video fades in.
+      toyLayer.style.setProperty('--fade', '600ms'); toyLayer.classList.add('fading');
+      await wait(600);
+      if (ctx !== c) return;
       toyLayer.classList.remove('open', 'fading');
     }
     if (c.item.kind === 'audio' && app.bedtime) c.nightTimer = setTimeout(() => area.classList.add('dim-night'), 20000);
@@ -419,10 +463,11 @@ export function createPlayUI(app) {
     teardown();
     ctx = null; app.playing = false;
     const action = onEpisodeEnd(app.usage, app.settings);
-    // Goodbye card: 5 s in the category colour, Pom waving (spec 7).
+    // The break card: 5 s in the category colour, Pom playing with a ball, no sound at all (Daniel 2026-12-01: a
+    // peaceful break, never a recurring "bye bye").
     overlay.innerHTML = `<div class="goodbye" data-cat="${app.bedtime ? 'bedtime' : c.cat}">
       <button class="round-btn card-back tapable" aria-label="back">${ICONS.back}</button>
-      <div class="goodbye-pom pom-pokeable">${pom(app.bedtime ? 'night' : 'day', 'wavel')}</div></div>`;
+      <div class="goodbye-pom pom-pokeable ball-play">${pom(app.bedtime ? 'night' : 'day')}<span class="ball" aria-hidden="true"></span></div></div>`;
     overlay.classList.add('open');
     show(false);
     let done = false;
@@ -430,41 +475,43 @@ export function createPlayUI(app) {
       if (done) return; done = true;
       overlay.classList.remove('open'); overlay.innerHTML = '';
       app.justEnded = action === 'goodbye' && !oneStory ? c.item.videoId : null;
-      if (action === 'rest' || oneStory) app.go('#/');   // go() draws it once
+      if (action === 'rest' || oneStory || app.isLate?.()) app.go('#/');   // go() draws it once (the good night screen when late)
       else if (isColl(c)) app.go(COLLECTIONS[c.data.title.id].route);      // its own page, that video checked with "again"
       else app.go(`#/t/${c.data.title.type}/${c.data.title.id}`);
     };
-    overlay.querySelector('.card-back').onclick = () => { app.effect('button'); app.sound.stopVoice(); finish(); };
-    (async () => { await app.speak(oneStory ? 'ui.goodnight' : 'ui.bye'); if (!done && !oneStory) await app.speak(titleClip(c)); })();
+    overlay.querySelector('.card-back').onclick = () => { app.effect('button'); finish(); };
     setTimeout(finish, 5000);
   }
 
-  // Every candidate failed: Pom's sleeping card for 3 s, then the show page (spec 5.6).
+  // Nothing played (Daniel 2026-12-01): a silent card in the category colour naming what didn't play and why, in
+  // plain words with the codes under them, for a grown-up to read. Nothing is hidden: the failure goes to the
+  // grown-ups screen's Not working log. Back, or 12 s, returns to where she was.
   async function fail(reasons, c, verdict = {}) {
     if (c.failed) return;
     c.failed = true;
     const keyProven = !!app.torboxKeyProven;
-    const setup = reasons.some(r => isSetupReason(r, { keyProven }));
-    if (setup) app.setupHint = reasons.find(r => isSetupReason(r, { keyProven }));
-    else if (failureCounts(c.item.kind, { ...verdict, reasons })) {   // a transient YouTube error hides nothing (QA bug 4)
-      // A song that fails hides only itself, never the whole Music page.
-      const failTitle = isColl(c) ? c.item.videoId : c.data.title.id;
-      const label = `${c.data.title.name || ''}${c.item.season != null ? ` S${c.item.season}E${c.item.episode}` : ''}${c.item.episodeTitle ? ` · ${c.item.episodeTitle}` : ''}`.trim();
-      app.failed = recordFailure(app.failed, { titleId: failTitle, videoId: c.item.videoId, type: c.data.title.type, label }, reasons, Date.now(), { keyProven });
-      await app.store.saveFailed(app.failed);
-    }
+    const setup = reasons.find(r => isSetupReason(r, { keyProven }));
+    if (setup) app.setupHint = setup;
+    const codes = reasons.length ? reasons.map(String) : verdict.kind ? ['yt_' + verdict.kind] : [];
+    const label = `${c.data.title.name || ''}${c.item.season != null ? ` S${c.item.season}E${c.item.episode}` : ''}${c.item.episodeTitle ? ` · ${c.item.episodeTitle}` : ''}`.trim();
+    app.notWorking = logFailure(app.notWorking, { titleId: c.data.title.id, videoId: c.item.videoId, type: c.data.title.type, label }, codes, Date.now());
+    await app.store.setKV('notWorking', app.notWorking);
     logPlay({ endReason: 'failed', failures: reasons }, c);
     if (ctx === c) { teardown(); ctx = null; }
     app.playing = false;
-    overlay.innerHTML = `<div class="sleeping-card" data-cat="${app.bedtime ? 'bedtime' : c.cat}"><button class="round-btn card-back tapable" aria-label="back">${ICONS.back}</button><div class="goodbye-pom pom-pokeable">${pom('sleep')}</div></div>`;
+    overlay.innerHTML = `<div class="fail-card" data-cat="${app.bedtime ? 'bedtime' : c.cat}" role="alert">
+      <button class="round-btn card-back tapable" aria-label="back">${ICONS.back}</button>
+      <div class="fail-body"><div class="fail-pom">${pom(app.bedtime ? 'night' : 'day')}</div>
+        <p class="fail-title">${esc(label || 'This one')} didn't play</p>
+        <p class="fail-why">${esc(failureWords(codes))}</p>
+        <p class="fail-code">${esc(codes.join(' · ') || 'no code')}</p></div></div>`;
     overlay.classList.add('open');
     show(false);
     let skip;
     const skipped = new Promise(r => { skip = r; });
-    overlay.querySelector('.card-back').onclick = () => { app.effect('button'); app.sound.stopVoice(); skip(); };
-    await Promise.race([Promise.all([app.speak('ui.sleeping').then(() => wait(1000)), wait(3000)]), skipped]);
+    overlay.querySelector('.card-back').onclick = () => { app.effect('button'); skip(); };
+    await Promise.race([wait(FAIL_CARD_MS), skipped]);
     overlay.classList.remove('open'); overlay.innerHTML = '';
-    // The failed item stays visible this time; from the next session it's hidden (spec 5.6).
     app.go(c.returnTo || `#/t/${c.data.title.type}/${c.data.title.id}`);
   }
 

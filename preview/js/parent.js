@@ -4,7 +4,8 @@ import { normaliseTorrentioConfig } from './secrets.js';
 import { checkConnection } from './connection.js';
 import { setSecretList } from './main.js';
 import { CATEGORIES, titleClipId } from './data.js';
-import { todayKey, ytSigninStatus, YT_SIGNIN_PROOF, hiddenEpisodes, unfailVideo, endReasonWords, dataAgeLine, transcodeSummary } from './rules.js';
+import { todayKey, ytSigninStatus, YT_SIGNIN_PROOF, notWorkingList, clearNotWorking, lateWindowEnd, endReasonWords, dataAgeLine, transcodeSummary } from './rules.js';
+import { isCollectionId } from './data.js';
 import { ICONS } from './art.js';
 import { esc } from './html.js';
 
@@ -133,8 +134,8 @@ export async function renderParent(view, app) {
   for (const p of today) ends[p.endReason || 'unknown'] = (ends[p.endReason || 'unknown'] || 0) + 1;
 
   const voiceMissing = allTitles.filter(t => !app.sound.hasTitle(titleClipId(t.id)));
-  const failedIds = [...hid.failedTitles];
-  const failedEps = hiddenEpisodes(app.failed, Date.now(), name);   // single episodes and videos, each by name
+  const broken = notWorkingList(app.notWorking);   // every failure, newest first (Daniel 2026-12-01)
+  const s2 = s.bedtime;
 
   view.className = 'screen parent';
   view.innerHTML = `<div class="parent-wrap">
@@ -162,6 +163,11 @@ export async function renderParent(view, app) {
       <div class="field"><span>One story, then good night</span>${sw('bedtime.oneStory', s.bedtime.oneStory)}</div>
       ${u.goodnight ? '<div class="field"><span>She is on the good night screen</span><button class="btn" data-a="wake">Wake the app</button></div>' : ''}
       <p class="hint">Bedtime switches only between videos, never in the middle of one.</p>
+      ${s2.cutoff
+        ? `<div class="field" data-cutoff="on"><span>No shows after</span><input type="time" data-input="bedtime.cutoff" value="${esc(s2.cutoff)}"> <span>until</span> <input type="time" data-input="bedtime.morning" value="${esc(s2.morning || '06:00')}"><button class="btn small" data-a="cutoff-off">Off</button></div>`
+        : '<div class="field" data-cutoff="off"><span>No shows after</span><b class="muted">Off</b><button class="btn small" data-a="cutoff-on">Set a time</button></div>'}
+      ${app.isLate?.() || app.lateOverride > Date.now() ? `<div class="field"><span>${app.lateOverride > Date.now() ? `Shows are allowed until ${esc(new Date(app.lateOverride).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}` : "It's past the time: she sees the good night screen"}</span>${app.lateOverride > Date.now() ? '<button class="btn" data-a="late-end">Back to good night</button>' : '<button class="btn" data-a="late-wake">Allow shows tonight</button>'}</div>` : ''}
+      <p class="hint">From that time nothing new starts; whatever is playing finishes, then the good night screen says "It's too late now. It's time to go to sleep." in English and Russian, until the morning time.</p>
     </section>
 
     <section><h2>YouTube</h2>
@@ -180,10 +186,18 @@ export async function renderParent(view, app) {
       <div class="field"><input type="search" class="wide" placeholder="Find a title to hide, pin or add to New" data-filter autocomplete="off"></div>
       <div class="title-list" data-list></div>
       ${s.hidden.length ? `<h3>Hidden by you</h3><ul class="plain">${s.hidden.map(id => `<li>${esc(name(id))} <button class="btn small" data-a="unhide" data-id="${esc(id)}">Unhide</button></li>`).join('')}</ul>` : ''}
-      ${failedIds.length ? `<h3>Hidden because no stream played</h3><ul class="plain">${failedIds.map(id => `<li>${esc(name(id))} <button class="btn small" data-a="unfail" data-id="${esc(id)}">Try again</button></li>`).join('')}</ul>` : ''}
-      ${failedEps.length ? `<h3>Episodes hidden because they didn't play</h3><ul class="plain">${failedEps.map(e => `<li>${esc(e.label)} <button class="btn small" data-a="unfail-ep" data-id="${esc(e.titleId)}" data-v="${esc(e.videoId)}">Try again</button></li>`).join('')}</ul>` : ''}
+      ${(s.hiddenVideos || []).length ? `<h3>Single videos hidden by you</h3><ul class="plain">${s.hiddenVideos.map(v => `<li>${esc(app.notWorking[v]?.label || v)} <button class="btn small" data-a="unhide-video" data-v="${esc(v)}">Unhide</button></li>`).join('')}</ul>` : ''}
       ${s.pinned.length ? `<h3>Pinned to My shows</h3><ul class="plain">${s.pinned.map(id => `<li>${esc(name(id))} <button class="btn small" data-a="unpin" data-id="${esc(id)}">Unpin</button></li>`).join('')}</ul>` : ''}
       ${s.newRow.length ? `<h3>In the New row</h3><ul class="plain">${s.newRow.map(t => `<li>${esc(t.name)} <button class="btn small" data-a="unnew" data-id="${esc(t.id)}">Remove</button></li>`).join('')}</ul>` : ''}
+    </section>
+
+    <section data-section="not-working"><h2>Not working</h2>
+      ${broken.length ? `<p class="hint">Everything that didn't play, newest first, with the reason. Nothing is hidden from her unless you hide it here.</p>
+      <ul class="plain not-working">${broken.map(e => `<li data-v="${esc(e.videoId)}"><b>${esc(e.label || name(e.titleId))}</b><br><span>${esc(e.words)}</span> <small class="muted">${esc(e.reasons.join(' · ') || 'no code')}. ${e.count} ${e.count === 1 ? 'time' : 'times'}, last ${esc(when(e.last))}${e.count > 1 ? `, first ${esc(when(e.first))}` : ''}.</small><br>
+        ${(s.hiddenVideos || []).includes(e.videoId) ? '<small class="muted">Hidden from her.</small> ' : `<button class="btn small" data-a="hide-video" data-v="${esc(e.videoId)}">Hide this one</button>`}
+        ${!isCollectionId(e.videoId) && e.titleId && e.titleId !== e.videoId && !s.hidden.includes(e.titleId) ? `<button class="btn small" data-a="hide" data-id="${esc(e.titleId)}">Hide the whole ${e.type === 'YouTube' ? 'channel' : e.type === 'Audio' ? 'story' : 'show'}</button>` : ''}
+        <button class="btn small" data-a="clear-broken" data-v="${esc(e.videoId)}">Clear</button></li>`).join('')}</ul>
+      <div class="field"><button class="btn" data-a="copy-broken">Copy as text</button><button class="btn" data-a="clear-broken-all">Clear all</button></div>` : '<p class="hint">Nothing has failed to play.</p>'}
     </section>
 
     <section><h2>Today</h2>
@@ -306,14 +320,25 @@ export async function renderParent(view, app) {
       case 'wake': app.usage = { ...app.today(), goodnight: false }; await app.saveUsage(); app._saidGoodnight = false; return rerender();
       case 'more-show': app.usage = { ...app.today(), extraShows: (app.today().extraShows || 0) + 1 }; await app.saveUsage(); return rerender();
       case 'more-time': app.usage = { ...app.today(), extraMinutes: (app.today().extraMinutes || 0) + 15 }; await app.saveUsage(); return rerender();
-      case 'hide': await set('hidden', [...app.settings.hidden, id]); paintList(); return;
+      case 'hide': await set('hidden', [...new Set([...app.settings.hidden, id])]); if (btn.closest('.not-working')) return rerender(); paintList(); return;
       case 'unhide': await set('hidden', app.settings.hidden.filter(x => x !== id)); return rerender();
       case 'pin': await set('pinned', [...app.settings.pinned, id]); paintList(); return;
       case 'unpin': await set('pinned', app.settings.pinned.filter(x => x !== id)); return rerender();
       case 'new': if (meta) await set('newRow', [...app.settings.newRow, { id, type: meta.type, name: meta.name, poster: meta.poster, posterShape: meta.posterShape }]); paintList(); return;
       case 'unnew': await set('newRow', app.settings.newRow.filter(x => x.id !== id)); return rerender();
-      case 'unfail': { const f = { ...app.failed }; delete f[id]; app.failed = f; await app.store.saveFailed(f); return rerender(); }
-      case 'unfail-ep': { app.failed = unfailVideo(app.failed, id, btn.dataset.v); await app.store.saveFailed(app.failed); return rerender(); }
+      case 'hide-video': await set('hiddenVideos', [...new Set([...(app.settings.hiddenVideos || []), btn.dataset.v])]); return rerender();
+      case 'unhide-video': await set('hiddenVideos', (app.settings.hiddenVideos || []).filter(x => x !== btn.dataset.v)); return rerender();
+      case 'clear-broken': app.notWorking = clearNotWorking(app.notWorking, btn.dataset.v); await app.store.setKV('notWorking', app.notWorking); return rerender();
+      case 'clear-broken-all': if (confirm('Clear the whole Not working list?')) { app.notWorking = clearNotWorking(app.notWorking); await app.store.setKV('notWorking', app.notWorking); rerender(); } return;
+      case 'copy-broken': {
+        const text = broken.map(e => [when(e.last), e.label || name(e.titleId), e.videoId, e.words, e.reasons.join(' '), `${e.count}x`].join(' | ')).join('\n');
+        try { await navigator.clipboard.writeText(text); btn.textContent = 'Copied'; } catch { btn.textContent = 'Copy failed'; }
+        return;
+      }
+      case 'cutoff-on': { const n = structuredClone(app.settings); n.bedtime.cutoff = '20:00'; n.bedtime.morning = n.bedtime.morning || '06:00'; await app.saveSettings(n); return rerender(); }
+      case 'cutoff-off': { const n = structuredClone(app.settings); n.bedtime.cutoff = ''; await app.saveSettings(n); return rerender(); }
+      case 'late-wake': app.lateOverride = lateWindowEnd(app.settings); await app.store.setKV('lateOverride', app.lateOverride); return rerender();
+      case 'late-end': app.lateOverride = 0; await app.store.setKV('lateOverride', 0); return rerender();
       case 'copy-report': {
         const text = plays.map(p => [when(p.at), p.titleName, p.episodeLabel, fmtS(p.ttffMs), p.sizeMB ? p.sizeMB + ' MB' : fmtMB(p.fileSize), p.path || p.kind, `fallbacks ${(p.fallbacks || []).length}`, p.endReason ? endReasonWords(p.endReason) : '', (p.failures || []).join(' ')].join(' | ')).join('\n');
         try { await navigator.clipboard.writeText(text); btn.textContent = 'Copied'; } catch { btn.textContent = 'Copy failed'; }

@@ -65,7 +65,13 @@ export function createTranscoder(M, input, { audioIndex = null, split = false, a
       const closeAll = async () => { decoder.close(); try { encoder.close(); } catch { /* closed */ } try { await output.cancel(); } catch { /* gone */ } try { await gops.return?.(); await audioIt?.return?.(); } catch { /* done */ } };
 
       let ftyp = null, moof = null, moofTs = 0, mdat = null, lastTs = t0;
-      const flush = () => { if (moof && mdat) { onSegment({ kind: 'media', data: concat(moof, mdat), startSec: moofTs, endSec: lastTs }); moof = null; mdat = null; } };
+      // A fragment's real end is the next keyframe forced (fragments start on them), already encoded when the muxer
+      // closes the fragment; lastTs (the latest frame sent) can run a GOP ahead, and a kept copy that carries on into
+      // a live run needs exact ends (review app-v17 M2).
+      const keyTimes = [];
+      // (The muxer's fragment time sits a frame or so off the keyframe's own timestamp, hence the half second.)
+      const fragEnd = s => { while (keyTimes.length && keyTimes[0] <= s + 0.5) keyTimes.shift(); return keyTimes.length ? Math.min(keyTimes[0], lastTs) : lastTs; };
+      const flush = () => { if (moof && mdat) { onSegment({ kind: 'media', data: concat(moof, mdat), startSec: moofTs, endSec: fragEnd(moofTs) }); moof = null; mdat = null; } };
       const output = new M.Output({
         format: new M.Mp4OutputFormat({
           fastStart: 'fragmented', minimumFragmentDuration: fragmentSec,
@@ -136,7 +142,7 @@ export function createTranscoder(M, input, { audioIndex = null, split = false, a
             const cv = new OffscreenCanvas(ow, oh); cv.getContext('2d').drawImage(frame, 0, 0, ow, oh); frame.close();
             frame = new VideoFrame(cv, { timestamp: us, duration: dur });
           }
-          const key = ts >= nextKey; if (key) nextKey = ts + 2; // a keyframe every 2 s, so fragments and seeks stay short
+          const key = ts >= nextKey; if (key) { nextKey = ts + 2; keyTimes.push(ts); } // a keyframe every 2 s, so fragments and seeks stay short
           encoder.encode(frame, { keyFrame: key }); frame.close();
           while (encoder.encodeQueueSize > 4) await new Promise(r => setTimeout(r, 1));
           if (encError) throw encError;

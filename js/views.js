@@ -46,7 +46,7 @@ function findMeta(app, id) {
 
 // ---------- home ----------
 export async function renderHome(view, app, { announceBedtime = false } = {}) {
-  const hidden = app.hidden().titles;
+  const { titles: hidden, videos: hiddenVideos } = app.hidden();
   const slots = homeSlots(app.stageW || innerWidth, portrait());   // 6 / 4 on her iPad (spec 4.1 v6), more on wider windows, 3 on a phone
   let rows;
   if (app.bedtime) {
@@ -55,7 +55,7 @@ export async function renderHome(view, app, { announceBedtime = false } = {}) {
     const own = myShows(app.favs, app.settings.pinned, hidden).map(id => findMeta(app, id)).filter(Boolean);
     const starter = starterShows(app.catalogs['series/shows'], { favs: app.favs, pinned: app.settings.pinned, hidden });
     const mine = (own.length ? own : starter).map(t => ({ t }));
-    const keep = keepWatching([...app.progress.values()], { hidden }).map(p => ({ t: { id: p.titleId, type: p.titleType, name: p.titleName, poster: p.poster, posterShape: p.posterShape }, p }));
+    const keep = keepWatching([...app.progress.values()], { hidden, hiddenVideos }).map(p => ({ t: { id: p.titleId, type: p.titleType, name: p.titleName, poster: p.poster, posterShape: p.posterShape }, p }));
     const picked = app.settings.newRow.filter(t => !hidden.has(t.id) && !isCollectionId(t.id));   // songs and lessons never sit in New
     const arrived = newTitles(app.catalogOrder || [], app.seen, Date.now()).filter(id => !hidden.has(id) && !picked.some(p => p.id === id)).map(id => findMeta(app, id)).filter(Boolean);
     const fresh = [...picked, ...arrived].map(t => ({ t }));
@@ -114,7 +114,7 @@ export async function renderHome(view, app, { announceBedtime = false } = {}) {
   };
 
   // Warm what Keep watching needs so her tap can start playback inside the gesture.
-  for (const p of keepWatching([...app.progress.values()], { hidden })) {
+  for (const p of keepWatching([...app.progress.values()], { hidden, hiddenVideos })) {
     app.title(p.titleType, p.titleId).catch(() => {});
     if (p.kind === 'audio' || p.kind === 'youtube') app.stream(p.titleType, p.key).catch(() => {});
   }
@@ -373,6 +373,8 @@ export async function renderTitle(view, app, type, id) {
   if (location.hash !== `#/t/${type}/${id}`) return;
   const { title } = data;
   const hid = app.hidden();
+  // A title a grown-up hid (a movie through "Hide this one" too) has no page: home instead (review app-v13 M1).
+  if (hid.titles.has(id)) { history.replaceState(null, '', '#/'); app.render(); return; }
   const videos = data.videos.filter(v => !hid.videos.has(v.id));
   const cat = app.catOf(id) || (type === 'YouTube' ? 'youtube' : type === 'Audio' ? 'stories' : 'shows');
   const fav = app.favs.some(f => f.id === id);
@@ -481,7 +483,8 @@ export function renderGoodnight(view, app, { late = false } = {}) {
     <div class="sleeper${late ? ' late-pom' : ''}">${pom('sleep')}${CUSHION}</div></div>`;
   if (late) {
     view.onclick = (e) => { if (e.target.closest('.late-pom')) app.speak('ui.toolate'); };
-    if (!wasLate) app.speak('ui.toolate');
+    // Before her first touch there's no sound yet: the clip waits for that touch instead of being lost (S11).
+    if (!wasLate) { if (app.sound.unlocked === false) app.pendingSpeak = 'ui.toolate'; else app.speak('ui.toolate'); }
     return;
   }
   view.onclick = null;

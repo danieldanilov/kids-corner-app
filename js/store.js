@@ -10,6 +10,7 @@ export const DEFAULT_SETTINGS = {
   bedtime: { manual: false, start: '', end: '', oneStory: false, cutoff: '', morning: '06:00' },   // cutoff: "No shows after", '' is off
   hidden: [],                // title ids hidden from her
   hiddenVideos: [],          // single episodes, videos, songs and lessons hidden from her
+  hiddenLabels: {},          // their names, kept with the hide: { videoId: label }
   pinned: [],                // title ids pinned to My shows
   newRow: [],                // titles a parent put in New: {id, type, name, poster, posterShape}
   workerUrl: 'https://resolver.kidscorner-app.workers.dev',
@@ -135,6 +136,7 @@ export function cleanSettings(val, cur, path = '') {
     const p = path ? `${path}.${k}` : k, c = cur[k], v = val?.[k];
     if (v === undefined) out[k] = c;
     else if (p === 'hidden' || p === 'pinned' || p === 'hiddenVideos') out[k] = Array.isArray(v) && v.every(isStr) ? v : c;
+    else if (p === 'hiddenLabels') out[k] = plainObj(v) ? Object.fromEntries(Object.entries(v).filter(([, l]) => isStr(l))) : c;
     else if (p === 'newRow') out[k] = Array.isArray(v) ? v.filter(t => plainObj(t) && isStr(t.id)).map(t => pickStrings(t, ['id', 'type', 'name', 'poster', 'posterShape'])) : c;
     else if (plainObj(c)) out[k] = plainObj(v) ? cleanSettings(v, c, p) : c;
     else if (ENUMS[p]) out[k] = ENUMS[p].includes(v) ? v : c;

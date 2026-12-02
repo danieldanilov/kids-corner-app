@@ -1,7 +1,7 @@
 // The player flow (spec 4.5-4.7, 5, 7): loading moment with a random toy, the rail, pause screen, stall state,
 // the silent break card, the reason card, limits at episode ends, progress, watch time and the play log.
 import { playItemFor, kindOf, collectionData, collectionOf, titleClipId, COLLECTIONS, COLLECTION_TYPES } from './data.js';
-import { youtubeHostFor, isSetupReason, isFinished, canStart, isLastOne, addWatchTime, recordEpisodeEnd, onEpisodeEnd, onPlaybackTick, logFailure, failureWords, todayKey, transcodeTimes } from './rules.js';
+import { youtubeHostFor, isSetupReason, isFinished, canStart, isLastOne, addWatchTime, recordEpisodeEnd, onEpisodeEnd, onPlaybackTick, logFailure, failureWords, retryStream, todayKey, transcodeTimes } from './rules.js';
 import { sanitizeReport, secretValues } from './secrets.js';
 import { mountToy, pickToy, wantsSecondToy } from './toys.js';
 import { createSubtitles } from './subtitles.js';
@@ -24,10 +24,11 @@ export function createPlayUI(app) {
   const rail = $('#rail');
   const subs = createSubtitles($('#kc-video'), $('#kc-subs'));   // drawn centred by us (Daniel 2026-12-01)
   let ctx = null;            // { data, videos, index, item, session, ... }
-  let lastToy = null, toyFinger = false, stripAt = 0;
-  // A finger on the toy: the second toy never swaps in under it.
+  let lastToy = null, toyFinger = false, stripAt = 0, startSeq = 0;
+  // A finger on the toy: the second toy never swaps in under it. The release is heard anywhere, so a finger lifted
+  // over the video after the hand-off can't leave the flag stuck (review app-v13 S2).
   toyLayer.addEventListener('pointerdown', () => { toyFinger = true; }, true);
-  for (const t of ['pointerup', 'pointercancel']) toyLayer.addEventListener(t, () => { toyFinger = false; }, true);
+  for (const t of ['pointerup', 'pointercancel']) window.addEventListener(t, () => { toyFinger = false; }, true);
   const FAIL_CARD_MS = 12000;
   let wakeLock = null;
   // Full-screen player with controls that fade (spec v4, 4.5).
@@ -165,25 +166,60 @@ export function createPlayUI(app) {
     wake(false);
   }
 
+  // What every play carries, also the stand-in for a play that never got a stream (the reason card and the play log
+  // need the category, the way back, a play id and a start time).
+  const catFor = (data) => isColl({ data }) ? COLLECTIONS[data.title.id].cat : app.catOf(data.title.id) || (data.title.type === 'YouTube' ? 'youtube' : data.title.type === 'Audio' ? 'stories' : 'shows');
+  const playRecord = ({ data, videos, index, item, returnTo }) => ({ data, videos, index, item, cat: catFor(data), returnTo,
+    playId: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, startedAt: Date.now(), watched: 0 });
+
   // Start an item: called synchronously from her tap so the player can start inside the gesture.
-  function start({ data, videos, index, from, fromKeep = false }) {
+  function start({ data, videos, index, from, fromKeep = false, returnHint = null, streamTried = false, streamMisses = [] }) {
+    const seq = ++startSeq;   // a newer tap, or leaving the screen, ends a retry still waiting (review app-v14 M2)
     const u = app.today();
     if (!canStart(u, app.settings) || app.isLate?.()) { app.render(); return; }   // "No shows after": the good night screen
     const v = videos[index];
     const item = itemFor(data, v);
+    // Hidden by a grown-up: never starts, from any way in (Keep watching, a stale tile; review app-v13 M1).
+    const hid = app.hidden();
+    if (hid.titles.has(data.title.id) || hid.videos.has(item.videoId)) { app.render(); return; }
+    const returnTo = ctx?.returnTo || returnHint || (location.hash || '#/');
+    if (streamTried && ((item.kind === 'youtube' && !item.ytId) || (item.kind === 'audio' && !item.url))) {
+      // An answer came, but with nothing playable in it: never loop, record it.
+      if (ctx) { teardown(); ctx = null; }
+      fail(['no-stream:empty'], { ...playRecord({ data, videos, index, item, returnTo }), standIn: true });
+      return;
+    }
     if ((item.kind === 'youtube' && !item.ytId) || (item.kind === 'audio' && !item.url)) {
-      // Stream not warmed yet: fetch it, then start (the persistent elements are already unlocked).
-      app.stream(data.title.type, v.id).then(() => start({ data, videos, index, from, fromKeep })).catch(() => fail(['no-stream'], { data, videos, index, item }));
+      // Stream not warmed yet: fetch it, then start (the persistent elements are already unlocked). A fetch that
+      // fails or comes back empty is tried again (rules.js retryStream; Daniel: don't give up too fast). Only then
+      // does what was playing stop and the reason card come (review app-v13 M3); nothing starts if she left.
+      // She has left when what played changed (back from the player), a newer tap came, or the screen changed (from a
+      // page with nothing playing, the address bar is the only sign).
+      const was = ctx, key = `${data.title.type}/${v.id}`, hashAt = location.hash, misses = [];
+      const gone = () => ctx !== was || startSeq !== seq || location.hash !== hashAt;
+      retryStream(async () => {
+        const s = await app.stream(data.title.type, v.id);
+        if (!s) { app.streamCache.delete(key); app.streamReady.delete(key); }   // an empty answer is asked again
+        return s;
+      }, { stop: gone, onMiss: (code) => misses.push(code) })
+        .then(() => { if (!gone()) start({ data, videos, index, from, fromKeep, returnHint: returnTo, streamTried: true, streamMisses: misses }); })
+        .catch((e) => {
+          if (e?.message === 'stopped' || gone()) return;
+          if (was) { teardown(); ctx = null; }
+          const sum = e.message || 'no-stream';
+          fail([sum, ...misses.filter((m) => m !== sum)], { ...playRecord({ data, videos, index, item, returnTo }), standIn: true });
+        });
       return;
     }
     teardown();
     const prev = app.progress.get(item.videoId);
     const song = isColl({ data });
     const startAt = !song && prev && !isFinished(prev) ? Math.max(0, prev.position - 2) : 0;   // songs always start from the beginning
-    const cat = isColl({ data }) ? COLLECTIONS[data.title.id].cat : app.catOf(data.title.id) || (data.title.type === 'YouTube' ? 'youtube' : data.title.type === 'Audio' ? 'stories' : 'shows');
-    const returnTo = ctx?.returnTo || (location.hash || '#/');
-    ctx = { data, videos, index, item, cat, fromKeep, returnTo, playId: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, startedAt: Date.now(),
+    ctx = { ...playRecord({ data, videos, index, item, returnTo }), fromKeep,
       position: startAt, duration: 0, paused: false, ready: false, lastTick: 0, lastPos: startAt, lastSave: 0, watched: 0 };
+    const { cat } = ctx;
+    // It played on a later try: the tries that missed are kept in this play's log entry (review app-v14 M4).
+    if (streamMisses.length) logPlay({ streamRetries: streamMisses.slice(0, 8) }, ctx);
     layer.dataset.cat = app.bedtime ? 'bedtime' : cat;
     toyLayer.dataset.cat = layer.dataset.cat;
     delete toyLayer.dataset.progress;
@@ -203,7 +239,9 @@ export function createPlayUI(app) {
 
     // Loading moment: no toy under 1 s; from 1 s a random toy (a plain screen at bedtime).
     ctx.toyTimer = setTimeout(() => showToy(ctx), 1000);
-    if (isLastOne(u, app.settings)) app.speak('ui.lastone');
+    // "Last one!" / "Последний мультик!"; songs and lessons don't count. Kept as a promise so the title clip at the
+    // hand-off waits for it instead of cutting it off (review app-v14 M3).
+    if (!song && isLastOne(u, app.settings)) ctx.lastOneSaid = app.speak('ui.lastone');
 
     const my = ctx;
     const on = (type, fn) => s.addEventListener(type, (e) => { if (ctx === my) fn(e.detail || {}); });
@@ -227,7 +265,9 @@ export function createPlayUI(app) {
       if (my.item.kind === 'torbox') app.torboxKeyProven = true;
       const tt = transcodeTimes(my.stageAt, performance.now());
       if (tt) logPlay({ transcode: tt }, my);
-      playingNow(my); onReady(my);
+      // The controls' 3 s count starts once the toy has gone, inside onReady (review app-v13 M4); a later 'ready'
+      // (YouTube after an ad) starts it at once, as before.
+      if (my.ready) playingNow(my); else onReady(my);
     });   // proof the TorBox key works this session
     on('time', (d) => onTime(my, d));
     on('paused', (d) => { autoHide.setPlaying(false); onPaused(my, d); });
@@ -312,6 +352,7 @@ export function createPlayUI(app) {
     const name = pickToy({ bedtime: app.bedtime, cat: c.cat, last: lastToy });
     stripAt = 0;
     toyLayer.classList.add('open');
+    toyFinger = false;
     toyLayer.innerHTML = `<div class="toy-host"></div>${name ? STRIP : ''}<button class="round-btn toy-back tapable" aria-label="back">${ICONS.back}</button>`;
     toyLayer.querySelector('.toy-back').onclick = () => { app.effect('button'); leave('back-loading'); };
     c.toyShownAt = performance.now();
@@ -336,7 +377,7 @@ export function createPlayUI(app) {
     c.ready = true;
     layer.classList.remove('needs-tap');
     clearTimeout(c.toyTimer);
-    if (c.fromKeep) app.speak(titleClip(c));
+    if (c.fromKeep) Promise.resolve(c.lastOneSaid).catch(() => {}).then(() => { if (ctx === c) app.speak(titleClip(c)); });
     clearInterval(c.swapTimer);
     if (c.toy) {
       // A toy up under a second, or reduced motion: a quick fade. Otherwise progress fills to the end, then the
@@ -354,6 +395,8 @@ export function createPlayUI(app) {
       if (ctx !== c) return;
       toyLayer.classList.remove('open', 'fading');
     }
+    // The video is in view now: the 3 s count for the controls starts here, so she sees them the full 3 s.
+    if (ctx === c && !c.paused && !layer.classList.contains('needs-tap')) playingNow(c);
     if (c.item.kind === 'audio' && app.bedtime) c.nightTimer = setTimeout(() => area.classList.add('dim-night'), 20000);
   }
 
@@ -442,6 +485,7 @@ export function createPlayUI(app) {
   async function leave(reason) {
     const c = ctx;
     if (!c) return;
+    c.leaving = true;   // a failure arriving while she leaves logs itself but shows no card (review app-v13 S10)
     await saveProgress();
     await app.saveUsage();
     logPlay({ endReason: reason });
@@ -489,6 +533,7 @@ export function createPlayUI(app) {
   async function fail(reasons, c, verdict = {}) {
     if (c.failed) return;
     c.failed = true;
+    const wasPlaying = ctx === c;
     const keyProven = !!app.torboxKeyProven;
     const setup = reasons.find(r => isSetupReason(r, { keyProven }));
     if (setup) app.setupHint = setup;
@@ -497,6 +542,8 @@ export function createPlayUI(app) {
     app.notWorking = logFailure(app.notWorking, { titleId: c.data.title.id, videoId: c.item.videoId, type: c.data.title.type, label }, codes, Date.now());
     await app.store.setKV('notWorking', app.notWorking);
     logPlay({ endReason: 'failed', failures: reasons }, c);
+    // She pressed back while the failure was being saved: she's already on the page, so no card over it (S10).
+    if ((wasPlaying && ctx !== c) || c.leaving) return;
     if (ctx === c) { teardown(); ctx = null; }
     app.playing = false;
     overlay.innerHTML = `<div class="fail-card" data-cat="${app.bedtime ? 'bedtime' : c.cat}" role="alert">
@@ -520,9 +567,11 @@ export function createPlayUI(app) {
   async function playVideo(type, titleId, videoId, from) {
     let data = app.titleReady.get(`${type}/${titleId}`);
     if (!data) { try { data = await app.title(type, titleId); } catch { return; } }
-    const index = data.videos.findIndex(v => v.id === videoId);
+    // Next and the pause tiles move only through what she can see: hidden episodes are left out (review app-v14 S2).
+    const hid = app.hidden().videos, videos = data.videos.filter(v => !hid.has(v.id));
+    const index = videos.findIndex(v => v.id === videoId);
     if (index < 0) { app.go(`#/t/${type}/${titleId}`); return; }
-    start({ data, videos: data.videos, index, from, fromKeep: true });
+    start({ data, videos, index, from, fromKeep: true });
   }
   // A song from the Music page or search (spec 4.11): straight into the YouTube player, its neighbours in the
   // page's order for next and the pause tiles; the song's title clip at the hand-off.

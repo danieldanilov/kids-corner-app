@@ -27,8 +27,9 @@ export function createSubtitles(video, layer) {
   };
   const take = () => {
     for (const t of [...(video.textTracks || [])]) {
-      if (!SUBS.has(t.kind) || owned.has(t) || t.mode !== 'showing') continue;
-      t.mode = 'hidden';
+      if (!SUBS.has(t.kind) || t.mode !== 'showing') continue;
+      t.mode = 'hidden';   // also a track we own that Safari turned on again (review app-v13 S1)
+      if (owned.has(t)) continue;
       owned.add(t);
       t.addEventListener('cuechange', draw);
     }

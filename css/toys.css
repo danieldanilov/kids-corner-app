@@ -109,27 +109,10 @@
 .mtoy .cur .cur-hit{position:absolute;left:0;right:0;top:0;bottom:64px;pointer-events:auto}
 .mtoy .bigbub,.mtoy .puff,.mtoy .puffc,.mtoy .drops,.mtoy .drop,.mtoy .fimg,.mtoy .glow,.mtoy .toy-bg,.mtoy .valance,.mtoy .bulbs{pointer-events:none}
 
-/* Night scenes in the dark theme (spec 2.1 v8, 5.5); the light theme keeps the bright ones, bedtime uses the moon */
+/* Night scenes in the dark theme (spec 2.1 v8, 5.5); the light theme keeps the bright ones, bedtime has no toy */
 :root[data-theme="dark"] .mtoy .owl-sky{background:linear-gradient(#1B2742,#2E4A72 60%,#45678F)}
 :root[data-theme="dark"] .mtoy .bub-sky{background:linear-gradient(#172338,#25395A)}
 :root[data-theme="dark"] .mtoy .sun-bg{background:linear-gradient(#2A2118,#3A2C1C)}
 :root[data-theme="dark"] .mtoy .jelly-bg{background:linear-gradient(#12302A,#1B4338)}
 :root[data-theme="dark"] .mtoy .train-bg{background:linear-gradient(#1D2944 0,#33476B 55%,#3F6B33 55.1%,#2F5527 100%)}
-/* The shared progress strip (Daniel 2026-12-01): Pom walks along the track to the house; the video starts when Pom
-   gets there. Drawn under every toy, never tappable, so the bottom band stays free of targets. */
-.toy-progress{position:absolute;left:170px;right:170px;bottom:22px;height:96px;z-index:5;pointer-events:none;--p:0}
-.toy-progress .tp-track{position:absolute;left:0;right:78px;bottom:18px;height:20px;border-radius:10px;background:rgba(0,0,0,.35);box-shadow:inset 0 0 0 3px rgba(255,255,255,.55)}
-.toy-progress .tp-fill{height:100%;width:calc(var(--p) * 100%);min-width:20px;border-radius:10px;background:#FFE7A3}
-.toy-progress .tp-home{position:absolute;right:0;bottom:4px;width:66px;height:66px;border-radius:50%;background:rgba(0,0,0,.35);display:grid;place-items:center;color:#FFF7EA}
-.toy-progress .tp-home svg{width:40px;height:40px}
-.toy-progress .tp-pom{position:absolute;bottom:30px;left:calc(var(--p) * (100% - 78px) - 36px);width:72px;height:72px}
-.toy-progress .tp-pom .pom{width:72px;height:72px;animation:tp-walk .45s ease-in-out infinite alternate}
-@keyframes tp-walk{from{transform:translateY(0) rotate(-3deg)}to{transform:translateY(-7px) rotate(3deg)}}
-[data-motion="reduced"] .toy-progress .tp-pom .pom{animation:none}
-/* The break card's ball (Daniel 2026-12-01): Pom bounces a ball, silently. */
-.ball-play{position:relative}
-.ball-play .ball{position:absolute;left:calc(100% - 40px);bottom:24px;width:78px;height:78px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#FFE1D4,#E8736A 58%,#C9564F);box-shadow:inset -6px -8px 0 rgba(0,0,0,.12);animation:ball-bounce 1.2s infinite}
-@keyframes ball-bounce{0%{transform:translateY(0) scale(1.12,.86);animation-timing-function:ease-out}12%{transform:translateY(-20px) scale(1);animation-timing-function:ease-out}50%{transform:translateY(-210px) scale(1);animation-timing-function:ease-in}100%{transform:translateY(0) scale(1.12,.86)}}
-.ball-play .pom{animation:pom-watch 1.2s ease-in-out infinite}
-@keyframes pom-watch{0%,100%{transform:rotate(0) translateY(0)}50%{transform:rotate(5deg) translateY(-8px)}}
-[data-motion="reduced"] .ball-play .ball,[data-motion="reduced"] .ball-play .pom{animation:none}
+/* The progress strip and the break card's ball are UI, not toy art: app.css, on tokens. */

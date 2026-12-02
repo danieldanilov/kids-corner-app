@@ -4,7 +4,7 @@ import { normaliseTorrentioConfig } from './secrets.js';
 import { checkConnection } from './connection.js';
 import { setSecretList } from './main.js';
 import { CATEGORIES, titleClipId } from './data.js';
-import { todayKey, ytSigninStatus, YT_SIGNIN_PROOF, notWorkingList, clearNotWorking, lateWindowEnd, endReasonWords, dataAgeLine, transcodeSummary } from './rules.js';
+import { todayKey, limitsInUse, ytSigninStatus, YT_SIGNIN_PROOF, notWorkingList, clearNotWorking, lateWindowEnd, endReasonWords, dataAgeLine, transcodeSummary } from './rules.js';
 import { isCollectionId } from './data.js';
 import { ICONS } from './art.js';
 import { esc } from './html.js';
@@ -155,6 +155,13 @@ export async function renderParent(view, app) {
       <p class="hint">Dark is the default, so the screen isn't bright in a dark room. Bedtime is dimmer and warmer still.</p>
     </section>
 
+    <section data-section="shows-a-day"><h2>Shows a day</h2>
+      <div class="field"><span>Limit</span>${seg('limits.showsMode', s.limits.showsMode === 'fixed' ? 'fixed' : 'off', [['off', 'Off'], ['fixed', 'A set number']])}</div>
+      ${s.limits.showsMode === 'fixed' ? `<div class="field"><span>Shows</span><input type="number" min="1" max="10" inputmode="numeric" data-input="limits.showsPerDay" value="${esc(String(s.limits.showsPerDay || 2))}"></div>
+      <div class="field"><span>Today</span><span>${esc(String(u.episodesEnded || 0))} watched${u.extraShows ? `, ${esc(String(u.extraShows))} added` : ''}</span><button class="btn" data-a="more-show">Add one today</button></div>` : ''}
+      <p class="hint">When she starts the last one, Pom says "Last one!" and "Последний мультик!". That episode always plays to its end; then she rests until tomorrow or until you add one. Songs and lessons don't count.</p>
+    </section>
+
     <section><h2>Bedtime</h2>
       <div class="field"><span>Bedtime now</span>${sw('bedtime.manual', s.bedtime.manual)}</div>
       ${s.bedtime.start || s.bedtime.end
@@ -186,7 +193,7 @@ export async function renderParent(view, app) {
       <div class="field"><input type="search" class="wide" placeholder="Find a title to hide, pin or add to New" data-filter autocomplete="off"></div>
       <div class="title-list" data-list></div>
       ${s.hidden.length ? `<h3>Hidden by you</h3><ul class="plain">${s.hidden.map(id => `<li>${esc(name(id))} <button class="btn small" data-a="unhide" data-id="${esc(id)}">Unhide</button></li>`).join('')}</ul>` : ''}
-      ${(s.hiddenVideos || []).length ? `<h3>Single videos hidden by you</h3><ul class="plain">${s.hiddenVideos.map(v => `<li>${esc(app.notWorking[v]?.label || v)} <button class="btn small" data-a="unhide-video" data-v="${esc(v)}">Unhide</button></li>`).join('')}</ul>` : ''}
+      ${(s.hiddenVideos || []).length ? `<h3>Single videos hidden by you</h3><ul class="plain">${s.hiddenVideos.map(v => `<li>${esc(s.hiddenLabels?.[v] || app.notWorking[v]?.label || app.progress.get(v)?.titleName || name(v))}<button class="btn small" data-a="unhide-video" data-v="${esc(v)}">Unhide</button></li>`).join('')}</ul>` : ''}
       ${s.pinned.length ? `<h3>Pinned to My shows</h3><ul class="plain">${s.pinned.map(id => `<li>${esc(name(id))} <button class="btn small" data-a="unpin" data-id="${esc(id)}">Unpin</button></li>`).join('')}</ul>` : ''}
       ${s.newRow.length ? `<h3>In the New row</h3><ul class="plain">${s.newRow.map(t => `<li>${esc(t.name)} <button class="btn small" data-a="unnew" data-id="${esc(t.id)}">Remove</button></li>`).join('')}</ul>` : ''}
     </section>
@@ -326,8 +333,16 @@ export async function renderParent(view, app) {
       case 'unpin': await set('pinned', app.settings.pinned.filter(x => x !== id)); return rerender();
       case 'new': if (meta) await set('newRow', [...app.settings.newRow, { id, type: meta.type, name: meta.name, poster: meta.poster, posterShape: meta.posterShape }]); paintList(); return;
       case 'unnew': await set('newRow', app.settings.newRow.filter(x => x.id !== id)); return rerender();
-      case 'hide-video': await set('hiddenVideos', [...new Set([...(app.settings.hiddenVideos || []), btn.dataset.v])]); return rerender();
-      case 'unhide-video': await set('hiddenVideos', (app.settings.hiddenVideos || []).filter(x => x !== btn.dataset.v)); return rerender();
+      case 'hide-video': {   // the name is kept with the hide, so it outlives the Not working entry (review app-v13 S6)
+        const v = btn.dataset.v, label = app.notWorking[v]?.label;
+        if (label) await set('hiddenLabels', { ...(app.settings.hiddenLabels || {}), [v]: label });
+        await set('hiddenVideos', [...new Set([...(app.settings.hiddenVideos || []), v])]); return rerender();
+      }
+      case 'unhide-video': {
+        const v = btn.dataset.v, { [v]: _gone, ...labels } = app.settings.hiddenLabels || {};
+        await set('hiddenLabels', labels);
+        await set('hiddenVideos', (app.settings.hiddenVideos || []).filter(x => x !== v)); return rerender();
+      }
       case 'clear-broken': app.notWorking = clearNotWorking(app.notWorking, btn.dataset.v); await app.store.setKV('notWorking', app.notWorking); return rerender();
       case 'clear-broken-all': if (confirm('Clear the whole Not working list?')) { app.notWorking = clearNotWorking(app.notWorking); await app.store.setKV('notWorking', app.notWorking); rerender(); } return;
       case 'copy-broken': {
@@ -422,7 +437,7 @@ export async function renderParent(view, app) {
     try {
       const r = await app.store.importBackup(JSON.parse(await f.text()));
       app.settings = await app.store.getSettings();
-      app.settings.limits = { ...app.settings.limits, dailyMinutes: 0, showsMode: 'off', showsPerDay: 0 };
+      app.settings.limits = limitsInUse(app.settings.limits);
       // Hearts and Keep watching are held in memory from startup, so home shows the restored ones at once (QA #28).
       app.favs = await app.store.allFavs();
       app.progress.clear();

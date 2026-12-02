@@ -14,9 +14,11 @@ export function isFinished(p) {
 export const COLLECTION_TYPE_NAMES = ['Music', 'Drawing', 'Piano'];
 export const isCollectionItem = (id) => /^kc\.(music|draw|piano)\./.test(String(id));
 
-export function keepWatching(progress, { hidden = new Set(), max = KEEP_MAX } = {}) {
+// A video a grown-up hid is left out before the latest is chosen, so an earlier unfinished episode can still show.
+export function keepWatching(progress, { hidden = new Set(), hiddenVideos = new Set(), max = KEEP_MAX } = {}) {
   const latest = new Map();
   for (const p of progress) {
+    if (hiddenVideos.has(p.key)) continue;
     const cur = latest.get(p.titleId);
     if (!cur || p.updatedAt > cur.updatedAt) latest.set(p.titleId, p);
   }
@@ -54,6 +56,13 @@ export function addWatchTime(u, seconds, date) {
 
 export function recordEpisodeEnd(u) {
   return { ...u, episodesEnded: u.episodesEnded + 1 };
+}
+
+// The limits the app uses: no daily time limit and no "ask her" mode (neither has a design); a grown-up's "Shows a
+// day" set number is kept, at boot and after a restore (DF 2026-12-01 (3); review app-v14 M1).
+export function limitsInUse(l = {}) {
+  const fixed = l.showsMode === 'fixed';
+  return { ...l, dailyMinutes: 0, showsMode: fixed ? 'fixed' : 'off', showsPerDay: fixed ? Math.max(1, Math.min(10, +l.showsPerDay || 2)) : 0 };
 }
 
 // Shows allowed today: 0 means no limit. Mode 'ask' uses her pick for the day; no mode set means fixed.
@@ -166,13 +175,39 @@ const FAILURE_WORDS = [
   [/^(remux|append):/, "The file couldn't be repackaged for the iPad"],
   [/^(unsupported_codec|audio_codec|needs_decoder|no_canplay)$/, "The iPad can't play this file's format"],
   [/^(avi_no_index|no_video|broken)$/, 'The file is damaged or has no picture'],
-  [/^no-stream$/, "The story or video address couldn't be loaded"],
+  [/^no-stream:empty$/, 'The add-on gave no address for this story or video'],
+  [/^no-stream/, "The story or video address couldn't be loaded, even after retrying"],
   [/^audio_error$/, "The audio file couldn't be played"],
   [/^(upstream_.*|http_5\d\d|bad_response|cache_check_.*)$/, 'A server on the way had a problem'],
   [/^http_4\d\d$/, 'The server refused the file'],
   [/network|fetch|load failed|timed? ?out|offline|abort/i, 'A network problem'],
   [/^(no-player|no_yt_container|no_audio_element|bad_item|unexpected_host)$/, 'An app problem'],
 ];
+// A story or YouTube address that won't load is tried again before anything gives up (Daniel 2026-12-01: don't give
+// up too fast): right away, then after these waits.
+export const STREAM_RETRY_WAITS_MS = [0, 1500, 4000];
+// load() resolves to the stream or null; resolves to the stream, or throws the reason code: 'no-stream:empty' when
+// every try came back empty, 'no-stream' when a try failed outright. stop() true ends the tries early (she left).
+// onMiss(code) hears every try that came back empty or failed, so a stream that plays on a later try still leaves its
+// reason in the play log (review app-v14 M4). A stop throws 'stopped', which the caller drops silently.
+export async function retryStream(load, { waits = STREAM_RETRY_WAITS_MS, sleep = (ms) => new Promise(r => setTimeout(r, ms)), stop = () => false, onMiss = () => {} } = {}) {
+  let failed = false;
+  for (const w of waits) {
+    if (w) await sleep(w);
+    if (stop()) throw new Error('stopped');
+    try {
+      const s = await load();
+      if (stop()) throw new Error('stopped');
+      if (s) return s;
+      onMiss('no-stream:empty');
+    } catch (e) {
+      if (e?.message === 'stopped') throw e;
+      failed = true; onMiss('no-stream:' + String(e?.message || e).slice(0, 60));
+    }
+  }
+  throw new Error(failed ? 'no-stream' : 'no-stream:empty');
+}
+
 export function failureWords(reasons = []) {
   for (const r of reasons) { const hit = FAILURE_WORDS.find(([re]) => re.test(String(r))); if (hit) return hit[1]; }
   return reasons.length ? String(reasons[0]) : 'No reason was recorded';

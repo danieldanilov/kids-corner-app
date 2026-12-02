@@ -119,7 +119,9 @@ export function pickToy({ bedtime = false, cat = '', last = null, pool = TOY_POO
 export const SECOND_TOY_MS = 30000;
 export const wantsSecondToy = ({ shownMs, swapped, fingerDown }) => !swapped && !fingerDown && shownMs >= SECOND_TOY_MS;
 
-// Mount a toy into host. Returns { setProgress(f|null), handoff() -> Promise, destroy() }.
+export const HANDOFF_FILL_MS = 300;
+// Mount a toy into host. Returns { setProgress(f|null), handoff() -> Promise, destroy() }. A toy may give its own
+// destroy() to clear timers (the learning toys' done chime never plays on the next screen; review app-v13 S4).
 export function mountToy(host, name, { sound, reduced, item = {}, reveal, onProgress = () => {} }) {
   setToyContext({ sound, reveal });
   host.innerHTML = '<div class="mtoy"></div>';
@@ -142,22 +144,21 @@ export function mountToy(host, name, { sound, reduced, item = {}, reveal, onProg
     el: root,
     setProgress(f) { if (f == null) return; target = Math.max(target ?? 0, Math.min(1, f)); },
     get shown() { return shown; },
-    // Progress always reaches full before the video shows (Daniel 2026-12-01): a quick fill to 1, then the toy's
-    // own hand-off into the video.
+    // Progress always reaches full before the video shows (Daniel 2026-12-01): a quick fill to 1 (300 ms at most)
+    // runs alongside the start of the toy's own hand-off, whose video first shows 300 ms in or later, so the whole
+    // hand-off stays about 1.5 s (review app-v13 S7).
     handoff() {
       setLoop(false); target = 1;
-      const from = shown, t0 = performance.now(), fill = reduced ? 0 : Math.round(450 * (1 - from));
-      return new Promise((res) => {
-        const step = () => {
-          if (!alive) return res();
-          const k = fill ? Math.min(1, (performance.now() - t0) / fill) : 1;
-          show(from + (1 - from) * k);
-          if (k < 1) { requestAnimationFrame(step); return; }
-          if (reduced) res(); else setTimeout(() => toy.handoff(res), 150);
-        };
-        step();
-      });
+      const from = shown, t0 = performance.now(), fill = reduced ? 0 : Math.round(HANDOFF_FILL_MS * (1 - from));
+      const step = () => {
+        if (!alive) return;
+        const k = fill ? Math.min(1, (performance.now() - t0) / fill) : 1;
+        show(from + (1 - from) * k);
+        if (k < 1) requestAnimationFrame(step);
+      };
+      step();
+      return new Promise((res) => { if (reduced) res(); else toy.handoff(() => res()); });
     },
-    destroy() { alive = false; cancelAnimationFrame(raf); host.innerHTML = ''; },
+    destroy() { alive = false; cancelAnimationFrame(raf); toy.destroy?.(); host.innerHTML = ''; },
   };
 }

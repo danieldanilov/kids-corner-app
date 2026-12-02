@@ -67,6 +67,7 @@ export function createSound({ fetchImpl = (...a) => fetch(...a), base = 'voice/'
       return order.map(l => `ui/${l}/${key}`).filter(p => files.has(p)).map(clip);
     },
     configure(s, isBedtime) { settings = { ...settings, ...s }; bedtime = !!isBedtime; applyGains(); },
+    get unlocked() { return !!ctx; },   // no sound exists before her first touch
     unlock() {
       if (!ctx) {
         const AC = window.AudioContext || window.webkitAudioContext;

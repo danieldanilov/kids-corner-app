@@ -225,6 +225,27 @@ export function fallbackNotes(p = {}) {
   return out;
 }
 
+// Files kept on the iPad (player/kept.js), for the grown-ups screen: how many, how big, when the next one goes.
+// '' when the player keeps nothing (the stand-in, the fake player).
+const sizeWords = b => (b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(1)} GB` : `${Math.round(b / 1024 ** 2)} MB`);
+export function keptWords(s, now = Date.now()) {
+  if (!s) return '';
+  if (s.enabled === false) return 'Videos are not kept on this iPad: its storage refused them, so each one streams every time.';
+  if (!s.files) return 'Nothing kept on this iPad right now. Videos that are repackaged or converted to play are kept until 24 h after she last played them, so a rewatch or a jump back plays at once.';
+  const next = Math.min(...s.list.map(f => f.expiresAt));
+  const d = new Date(next), hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const day = new Date(now).toDateString() === d.toDateString() ? `at ${hm}` : `tomorrow at ${hm}`;
+  return `Kept on this iPad: ${s.files} ${s.files === 1 ? 'video' : 'videos'}, ${sizeWords(s.bytes)}. Each goes 24 h after she last played it; the next goes ${day}.`;
+}
+// The Playback report's path, with how much came from the kept copy.
+export function pathWords(p = {}) {
+  const base = p.path || p.kind || '';
+  if (p.keptShortcut) return `${base} (kept copy)`;
+  if (p.keptPlayedSec > 0) return `${base} (${Math.round(p.keptPlayedSec)} s from kept)`;
+  if (p.keptError) return `${base} (not kept: ${p.keptError})`;
+  return base;
+}
+
 export function failureWords(reasons = []) {
   for (const r of reasons) { const hit = FAILURE_WORDS.find(([re]) => re.test(String(r))); if (hit) return hit[1]; }
   return reasons.length ? String(reasons[0]) : 'No reason was recorded';

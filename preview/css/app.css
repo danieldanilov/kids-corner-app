@@ -406,7 +406,7 @@ table.report { border-collapse: collapse; font-size: var(--fs-small); width: 100
 table.report th, table.report td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--lip); vertical-align: top; }
 table.report tr.bad td { color: var(--warn); }
 .secret-entry { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 8px 0; }
-.secret-entry[hidden] { display: none; }
+.secret-entry[hidden], .field[hidden], .btn[hidden] { display: none; }
 
 /* ---------- search (spec 4.10) ---------- */
 .search .home-btn { position: absolute; top: 24px; left: var(--gutter); }

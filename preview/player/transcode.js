@@ -210,9 +210,9 @@ export function createTranscoder(M, input, { audioIndex = null, split = false, a
           // ~34 at 1280x720): longer windows re-decode less of each GOP (faster), shorter ones hold less memory.
           const W = windowFrames || Math.max(16, Math.min(125, Math.floor(windowBytes / (ow * oh * 1.5))));
           // The last picture given, kept as a copy (the decoder's views go stale): it stands in for windows that
-          // return nothing. Black until the first one.
+          // return nothing. Before any picture has decoded there is nothing to hold, and the run fails at once,
+          // so a file whose video never decodes goes to the next file instead of showing black with sound.
           let held = null, badSec = 0;
-          const blackFrame = () => { const d = new Uint8Array(ow * oh * 1.5); d.fill(16, 0, ow * oh); d.fill(128, ow * oh); return { data: d, width: ow, height: oh }; };
           for (; !next.done; next = await gops.next(), first = false) {
             const gop = next.value;
             if (!first && gop[0].pts >= endSec) { stoppedAt = gop[0].pts; break; }
@@ -227,6 +227,7 @@ export function createTranscoder(M, input, { audioIndex = null, split = false, a
                 if (frames.length) badSec = 0;
               } catch (e) {
                 if (e?.aborted || aborted()) throw e;
+                if (!held) throw e;
                 // A damaged stretch (a bad block in a torrent): its slots hold the last good picture, the audio
                 // plays on, and the next window or GOP decodes again. Only a long run of them fails the run.
                 stats.badWindows++;
@@ -235,7 +236,10 @@ export function createTranscoder(M, input, { audioIndex = null, split = false, a
                 frames = [];
               }
               const missing = end - c - frames.length;
-              if (!frames.length && missing > 0) { stats.padded += missing; frames = Array(missing).fill(held || blackFrame()); }
+              if (!frames.length && missing > 0) {
+                if (!held) throw new Error('no_picture');
+                stats.padded += missing; frames = Array(missing).fill(held);
+              }
               else if (missing > 0) {
                 // An open GOP's leading B-frames need the previous GOP and don't decode: the keyframe holds their
                 // slots, and later chunks skip that many fewer. Any other shortfall repeats the last frame, so the

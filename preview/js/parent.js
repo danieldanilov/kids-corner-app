@@ -4,7 +4,7 @@ import { normaliseTorrentioConfig } from './secrets.js';
 import { checkConnection } from './connection.js';
 import { setSecretList } from './main.js';
 import { CATEGORIES, titleClipId } from './data.js';
-import { todayKey, limitsInUse, ytSigninStatus, YT_SIGNIN_PROOF, notWorkingList, clearNotWorking, lateWindowEnd, endReasonWords, dataAgeLine, transcodeSummary, fallbackNotes } from './rules.js';
+import { todayKey, limitsInUse, ytSigninStatus, YT_SIGNIN_PROOF, notWorkingList, clearNotWorking, lateWindowEnd, endReasonWords, dataAgeLine, transcodeSummary, fallbackNotes, keptWords, pathWords } from './rules.js';
 import { isCollectionId } from './data.js';
 import { ICONS } from './art.js';
 import { esc } from './html.js';
@@ -215,12 +215,13 @@ export async function renderParent(view, app) {
     <section><h2>Playback report</h2>
       <p class="summary" data-diag="data-age">${esc(dataAgeLine({ build, catalogVersion: app.catalogVersion, episodeIndex, now: Date.now() }))}</p>
       <p class="summary" data-diag="viewport">This screen: ${innerWidth} × ${innerHeight} at ${devicePixelRatio}x, ${matchMedia('(display-mode: standalone)').matches || navigator.standalone ? 'from the Home Screen' : 'in a browser tab'}.</p>
-      <p class="summary">TorBox plays: ${tb.length}. Started: ${started.length}. Median time to first picture: ${fmtS(median)}. All streams failed: ${failedPlays}. Plays that needed a fallback: ${tb.filter(p => (p.fallbacks || []).length).length}. Plays whose address needed more than one try: ${plays.filter(p => (p.streamRetries || []).length).length}.</p>
+      <p class="summary">TorBox plays: ${tb.length}. Started: ${started.length}. Median time to first picture: ${fmtS(median)}. All streams failed: ${failedPlays}. Plays that needed a fallback: ${tb.filter(p => (p.fallbacks || []).length).length}.</p>
+      <p class="summary" data-diag="retries">Plays whose address needed more than one try: ${plays.filter(p => (p.streamRetries || []).length).length} (stories and YouTube).</p>
       <p class="summary" data-diag="transcode">${esc(transcodeSummary(tb))}</p>
       <div class="table-wrap"><table class="report"><tr><th>When</th><th>Title</th><th>Start</th><th>Size</th><th>Picked</th><th>Fallbacks</th><th>Path</th><th>Smooth</th><th>End</th></tr>
       ${plays.slice(0, 200).map(p => `<tr class="${p.endReason === 'failed' ? 'bad' : ''}"><td>${when(p.at)}</td><td>${esc(p.titleName)} ${esc(p.episodeLabel || '')}</td><td>${fmtS(p.ttffMs)}</td><td>${p.sizeMB ? esc(p.sizeMB) + ' MB' : fmtMB(p.fileSize)}</td>
         <td>${esc(p.candidate ? [p.candidate.filename, p.candidate.res, p.candidate.container].filter(Boolean).join(', ') : 'none')}</td>
-        <td>${esc(fallbackNotes(p).join(', ') || '0')}</td><td>${esc(p.path || p.kind)}</td>
+        <td>${esc(fallbackNotes(p).join(', ') || '0')}</td><td>${esc(pathWords(p))}</td>
         <td>${['stalls', 'nudges', 'gapJumps'].filter(k => p[k] != null).map(k => `${p[k]} ${k === 'gapJumps' ? 'jumps' : k}`).join(', ') || 'none'}</td>
         <td>${p.endReason ? esc(endReasonWords(p.endReason)) : ''}${(p.failures || []).length ? ': ' + esc(p.failures.join(', ')) : ''}</td></tr>`).join('') || '<tr><td colspan="9">No plays yet.</td></tr>'}</table></div>
       <div class="field"><button class="btn" data-a="copy-report">Copy report as text</button><button class="btn" data-a="clear-report">Clear report</button></div>
@@ -250,6 +251,7 @@ export async function renderParent(view, app) {
 
     <section><h2>PIN and storage</h2>
       <div class="field"><button class="btn" data-a="change-pin">Change PIN</button><span class="hint">Storage kept safe by the iPad: ${app.persisted ? 'yes' : 'not confirmed'}</span></div>
+      <div class="field" data-kept hidden><span class="hint" data-kept-line></span><button class="btn" data-a="clear-kept">Clear kept videos</button></div>
       <div class="field"><button class="btn" data-a="save-backup">Save a backup</button><button class="btn" data-a="restore-backup">Restore a backup</button><input type="file" accept="application/json,.json" data-backup-file hidden></div>
       <p class="hint" data-backup-msg>A backup keeps what you hid, pinned and put in New, these settings, her hearts and where she stopped. Never the PIN, the Torrentio link or the token. Deleting the Home Screen icon deletes everything else.</p>
     </section>
@@ -262,6 +264,19 @@ export async function renderParent(view, app) {
     await app.saveSettings(next);
   };
   const rerender = () => renderParent(view, app);
+  // Files kept on the iPad: filled in once the player answers (it reads its own storage). Nothing shows when the
+  // player keeps nothing.
+  const keptEl = view.querySelector('[data-kept]');
+  const paintKept = async () => {
+    const k = app.player?.kept;
+    const s = k ? await k.summary().catch(() => null) : null;
+    const w = keptWords(s);
+    if (!keptEl) return;
+    keptEl.hidden = !w;
+    keptEl.querySelector('[data-kept-line]').textContent = w;
+    keptEl.querySelector('[data-a="clear-kept"]').hidden = !(s?.files > 0);
+  };
+  paintKept();
 
   // Titles list (filter for the grown-up; there is no search for her).
   const list = view.querySelector('[data-list]');
@@ -355,10 +370,11 @@ export async function renderParent(view, app) {
       case 'late-wake': app.lateOverride = lateWindowEnd(app.settings); await app.store.setKV('lateOverride', app.lateOverride); return rerender();
       case 'late-end': app.lateOverride = 0; await app.store.setKV('lateOverride', 0); return rerender();
       case 'copy-report': {
-        const text = plays.map(p => [when(p.at), p.titleName, p.episodeLabel, fmtS(p.ttffMs), p.sizeMB ? p.sizeMB + ' MB' : fmtMB(p.fileSize), p.path || p.kind, `fallbacks: ${fallbackNotes(p).join('; ') || '0'}`, p.endReason ? endReasonWords(p.endReason) : '', (p.failures || []).join(' ')].join(' | ')).join('\n');
+        const text = plays.map(p => [when(p.at), p.titleName, p.episodeLabel, fmtS(p.ttffMs), p.sizeMB ? p.sizeMB + ' MB' : fmtMB(p.fileSize), pathWords(p), `fallbacks: ${fallbackNotes(p).join('; ') || '0'}`, p.endReason ? endReasonWords(p.endReason) : '', (p.failures || []).join(' ')].join(' | ')).join('\n');
         try { await navigator.clipboard.writeText(text); btn.textContent = 'Copied'; } catch { btn.textContent = 'Copy failed'; }
         return;
       }
+      case 'clear-kept': await app.player?.kept?.clear().catch(() => {}); await paintKept(); return;   // nothing lost: each streams again next time
       case 'clear-report': if (confirm('Clear the playback report on this iPad?')) { await app.store.clearPlays(); rerender(); } return;
       case 'set-config': case 'set-token':
         secretTarget = a === 'set-config' ? 'torrentioConfig' : 'appToken';

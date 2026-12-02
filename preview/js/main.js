@@ -217,7 +217,7 @@ async function boot() {
     workerUrl: app.settings.workerUrl,
     getSecrets: () => app.store.getSecrets(),
     lang: 'en', fake,
-    options: { youtubeHost: youtubeHostFor(app.settings) },
+    options: { youtubeHost: youtubeHostFor(app.settings), keptDb: app.preview ? 'kc-kept-preview' : 'kc-kept' },   // the preview keeps its own files
   });
   app.playui = createPlayUI(app);
 

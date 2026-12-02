@@ -36,7 +36,7 @@ const done = tx => new Promise((res, rej) => { tx.oncomplete = () => res(); tx.o
 export function createKept({ idb = globalThis.indexedDB, name = 'kc-kept', budgetBytes = null, now = () => Date.now(), ttlMs = KEPT_TTL_MS } = {}) {
   const files = new Map(); // key -> { row, runs: Map(runId -> {segs: [], done}), bytes }
   const active = new Set();
-  let db = null, budget = budgetBytes ?? 20 * GB, enabled = false, useBlob = typeof Blob !== 'undefined';
+  let db = null, budget = budgetBytes ?? 2 * GB, enabled = false, useBlob = typeof Blob !== 'undefined', persisted = null;
 
   const ready = (async () => {
     if (!idb) return;
@@ -63,9 +63,16 @@ export function createKept({ idb = globalThis.indexedDB, name = 'kc-kept', budge
         if (sg.kind === 'end') run.done = true;
         else { run.segs.push(sg); f.bytes += sg.size || 0; }
       }
-      // A quarter of the origin's quota at most, so live and preview together stay at half of it.
+      // The origin is shared (live, preview, his other Pages sites), and iOS evicts a whole origin at once under storage
+      // pressure unless it is persisted: then the PIN, secrets and her progress would go too. So the budget is small
+      // unless the iPad has promised to keep this origin's storage: persisted, 10 GB or a fifth of the quota; not, 2 GB
+      // or a twentieth (review app-v17 S2). Neither answer may hold anything up: a second each, then the small budget.
       if (budgetBytes == null) {
-        try { const q = (await navigator.storage?.estimate?.())?.quota; if (q > 0) budget = Math.min(budget, q * 0.25); } catch { /* the default */ }
+        const within = (p, ms = 1000) => Promise.race([Promise.resolve(p).catch(() => null), new Promise(r => setTimeout(() => r(null), ms))]);
+        persisted = (await within(globalThis.navigator?.storage?.persisted?.())) === true;
+        const q = (await within(globalThis.navigator?.storage?.estimate?.()))?.quota;
+        budget = persisted ? 10 * GB : 2 * GB;
+        if (q > 0) budget = Math.min(budget, q * (persisted ? 0.2 : 0.05));
       }
       enabled = true;
     } catch { db = null; enabled = false; }
@@ -259,9 +266,10 @@ export function createKept({ idb = globalThis.indexedDB, name = 'kc-kept', budge
     },
     async summary() {
       await ready;
+      await remove(planSweep(rows(), { now: now(), ttlMs, budget, active })); // what has gone never shows as kept
       const list = rows().map(x => ({ key: x.key, title: x.title, bytes: x.bytes, lastUsedAt: x.lastUsedAt, expiresAt: x.lastUsedAt + ttlMs, complete: complete(x.key) }))
         .sort((a, b) => a.expiresAt - b.expiresAt);
-      return { files: list.length, bytes: list.reduce((n, x) => n + x.bytes, 0), list, enabled, ...(enabled ? { as: useBlob ? 'blob' : 'bytes', budget } : {}) };
+      return { files: list.length, bytes: list.reduce((n, x) => n + x.bytes, 0), list, enabled, ...(enabled ? { as: useBlob ? 'blob' : 'bytes', budget, persisted } : {}) };
     },
     async clear() {
       await ready;

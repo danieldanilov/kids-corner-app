@@ -119,7 +119,7 @@ export function createEngine(post, { fetchFn, decoders = createDecoders({ wasm: 
         const tin = rec.avi ? aviInput(rec.avi) : rec.tin && !rec.tin.then ? rec.tin : rec.tin ? await rec.tin.catch(e => { post({ op: 'error', id, runId: msg.runId, stage: 'remux', error: scrub(e) }); return null; }) : null;
         if (!rec.avi && rec.info.video?.needsDecode && !tin) { runs.delete(msg.runId); return; }
         const remuxer = tin
-          ? createTranscoder(M, tin, { audioIndex: msg.audioIndex ?? null, split: !!msg.split, audioMp3: !!msg.audioMp3, decoders })
+          ? createTranscoder(M, tin, { audioIndex: msg.audioIndex ?? null, split: !!msg.split, audioMp3: !!msg.audioMp3, decoders, shown: (rec.shown ||= { any: false }) })
           : createRemuxer(M, rec.input, { videoTrack: rec.info.videoTrack, audioTrack: audio?.track, splitAudio: !!msg.split });
         try {
           const result = await remuxer.run({

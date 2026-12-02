@@ -368,7 +368,9 @@ export function createPlayer({ video, ytContainer, audio, workerUrl, getSecrets,
       const at = video.currentTime;
       rep.fallbacks.push({ rank: state.win.c.rank, reason: 'midplay:' + reason });
       learned.failed(state.win.c.key);
-      media?.teardown(); media = null; state.win.release(); state.win = null;
+      media?.teardown(); media = null;
+      forgetKept(state.win); // a file that broke keeps nothing on the iPad
+      state.win.release(); state.win = null;
       if (state.nextIdx >= state.ranked.length) {
         const dur = rep.durationCheck?.probedSec || 0;
         rep.failures.push('midplay:' + reason);
@@ -439,6 +441,8 @@ export function createPlayer({ video, ytContainer, audio, workerUrl, getSecrets,
     cleanup(teardownAll);
 
     const state = { it: null, ranked: [], nextIdx: 0, win: null, secrets: null };
+    // A file that failed (no canplay, broke mid-play) keeps nothing: its first segments would sit there 24 h for nothing.
+    const forgetKept = win => { const k = kept?.enabled ? keptKey(win) : null; if (k) kept.forget(k); };
     const keptMeta = win => ({ item: itemKey(state.it), title: keptTitle(state.it), cand: plain({ ...rep.candidate, key: win.c.key, sizeMB: win.c.sizeMB ?? null }), info: plain(win.info), d: plain(win.d) });
     // A rewatch started from the kept copy that needs a stretch the copy doesn't have (or whose bytes are gone):
     // the normal way from that spot, once.
@@ -509,7 +513,7 @@ export function createPlayer({ video, ytContainer, audio, workerUrl, getSecrets,
       // plays from there (on a seek, an eviction or a rewatch) instead of being fetched and converted again.
       const fileKey = kept?.enabled ? keptKey(win) : null;
       const rec = fileKey && !win.keptOnly ? kept.recorder(fileKey, keptMeta(win)) : null;
-      let recRun = null, waiter = null, keptBytes = 0;
+      let recRun = null, waiter = null, keptBytes = 0, liveFrom = 0, liveSkip = new Set(), skipUntil = null;
       const isKept = id => typeof id === 'string' && id.startsWith('kept:');
       if (fileKey) { kept.setActive(fileKey, true); kept.touch(fileKey, itemKey(state.it)); }
       const sink = createMseSink(video, win.d.mime, {
@@ -550,6 +554,14 @@ export function createPlayer({ video, ytContainer, audio, workerUrl, getSecrets,
         if (msg.op === 'decoder') { if (!rep.ttffMs) emit('progress', { fraction: msg.fraction, stage: 'decoder' }); return; }
         if (msg.runId !== runId) return;
         if (msg.op === 'segment') {
+          // A live run that carries on where a kept stretch ends restarts at the source keyframe before it, so its first
+          // segments repeat what the kept copy already appended. Appending them again makes WebKit remove frames
+          // around them, which reads as an eviction and sends playback back to the kept copy, round and round (review
+          // app-v17 M2). They are skipped until the run passes the hand-over point.
+          if (!msg.fromKept && skipUntil != null) {
+            if (msg.kind !== 'init' && msg.endSec != null && msg.endSec <= skipUntil + 0.05) return;
+            if (msg.kind === 'media') skipUntil = null;
+          }
           if (rec && !msg.fromKept && runId === recRun) {
             const size = msg.data?.byteLength || 0;
             rec.add(runId, msg).then(ok => {
@@ -557,9 +569,12 @@ export function createPlayer({ video, ytContainer, audio, workerUrl, getSecrets,
               else if (rec.stoppedBy && rec.stoppedBy !== 'off') rep.keptError ||= rec.stoppedBy;
             });
           }
-          // A live run that reaches a stretch already kept hands over to it: nothing is converted twice.
+          // A live run that reaches a stretch already kept hands over to it: nothing is converted twice. Never back to a
+          // run the kept replay just came from, and only to one that reaches past where this live run began: a
+          // converted run restarts at the source keyframe before that spot, so its first fragments lie inside the kept
+          // stretch it carries on from, and handing back there loops (review app-v17 M2).
           if (!msg.fromKept && msg.kind === 'media' && fileKey && msg.endSec != null) {
-            const nx = kept.find(fileKey, msg.endSec, { exclude: runId, beyond: msg.endSec + 2 });
+            const nx = kept.find(fileKey, msg.endSec, { exclude: new Set([runId, ...liveSkip]), beyond: Math.max(msg.endSec, liveFrom) + 2 });
             if (nx) queueMicrotask(() => { if (runId === msg.runId) replay(nx, msg.endSec, { keepQueue: true }); });
           }
           let which = 'main', offset = null;
@@ -596,6 +611,9 @@ export function createPlayer({ video, ytContainer, audio, workerUrl, getSecrets,
       function startLive(from, opts) {
         newRun(uid(), opts);
         recRun = runId;
+        liveFrom = from; liveSkip = opts?.skip || new Set();
+        skipUntil = opts?.skip ? from : null; // carrying on from a kept stretch
+        if (o.debug) (globalThis.__kcRuns ||= []).push('live'); // tests: which kind of run a seek started
         if (!opts?.keepQueue) until = from + 10;
         engine.remux(win.id, runId, { audioIndex: win.d.audioIndex, startSec: from, until: Math.max(until, from + 10), split, audioMp3: !!win.d.audioMp3 });
       }
@@ -607,14 +625,15 @@ export function createPlayer({ video, ytContainer, audio, workerUrl, getSecrets,
         const my = runId;
         if (!opts?.keepQueue) until = from + 10;
         rep.keptReplays = (rep.keptReplays || 0) + 1;
+        if (o.debug) (globalThis.__kcRuns ||= []).push('kept');
+        const seen = new Set();
         const leave = at2 => {
           if (runId !== my) return;
           if (win.keptOnly) leaveKept(at2);
-          else startLive(at2, { keepQueue: true });
+          else startLive(at2, { keepQueue: true, skip: seen });
         };
         (async () => {
           let cur = hit, last = null;
-          const seen = new Set();
           while (runId === my) {
             seen.add(cur.runId);
             const segs = kept.segs(fileKey, cur.runId);
@@ -727,7 +746,7 @@ export function createPlayer({ video, ytContainer, audio, workerUrl, getSecrets,
         if (ok) return;
         rep.fallbacks.push({ rank: win.c.rank, reason: 'no_canplay' });
         learned.failed(win.c.key);
-        media?.teardown(); media = null; win.release(); state.win = null;
+        media?.teardown(); media = null; forgetKept(win); win.release(); state.win = null;
         idx = state.nextIdx; win = null;
       }
       if (!isStopped()) {
@@ -754,7 +773,8 @@ export function createPlayer({ video, ytContainer, audio, workerUrl, getSecrets,
         const key = itemKey({ ...item, lang: item.lang || lang });
         // A rewatch of a file kept whole, played within 24 h: from the iPad, with no list, no address and nothing
         // converted. If it doesn't start, the kept copy is dropped and the play goes the normal way.
-        if (kept) await kept.ready;
+        // Storage that never answers holds nothing up: past 1.5 s the play goes the normal way (review app-v17 S1).
+        if (kept) await Promise.race([kept.ready, new Promise(r => setTimeout(r, 1500))]);
         const kf = kept?.enabled ? kept.fileFor(key) : null;
         if (kf?.d && kf?.info && kf?.cand && !isStopped()) {
           state.it = { ...item, lang: item.lang || lang }; state.ranked = []; state.nextIdx = 0;

@@ -24,7 +24,7 @@ export function createPlayUI(app) {
   const rail = $('#rail');
   const subs = createSubtitles($('#kc-video'), $('#kc-subs'));   // drawn centred by us (Daniel 2026-12-01)
   let ctx = null;            // { data, videos, index, item, session, ... }
-  let lastToy = null, toyFinger = false, stripAt = 0;
+  let lastToy = null, toyFinger = false, stripAt = 0, startSeq = 0;
   // A finger on the toy: the second toy never swaps in under it. The release is heard anywhere, so a finger lifted
   // over the video after the hand-off can't leave the flag stuck (review app-v13 S2).
   toyLayer.addEventListener('pointerdown', () => { toyFinger = true; }, true);
@@ -173,7 +173,8 @@ export function createPlayUI(app) {
     playId: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, startedAt: Date.now(), watched: 0 });
 
   // Start an item: called synchronously from her tap so the player can start inside the gesture.
-  function start({ data, videos, index, from, fromKeep = false, returnHint = null, streamTried = false }) {
+  function start({ data, videos, index, from, fromKeep = false, returnHint = null, streamTried = false, streamMisses = [] }) {
+    const seq = ++startSeq;   // a newer tap, or leaving the screen, ends a retry still waiting (review app-v14 M2)
     const u = app.today();
     if (!canStart(u, app.settings) || app.isLate?.()) { app.render(); return; }   // "No shows after": the good night screen
     const v = videos[index];
@@ -192,17 +193,21 @@ export function createPlayUI(app) {
       // Stream not warmed yet: fetch it, then start (the persistent elements are already unlocked). A fetch that
       // fails or comes back empty is tried again (rules.js retryStream; Daniel: don't give up too fast). Only then
       // does what was playing stop and the reason card come (review app-v13 M3); nothing starts if she left.
-      const was = ctx, key = `${data.title.type}/${v.id}`;
+      // She has left when what played changed (back from the player), a newer tap came, or the screen changed (from a
+      // page with nothing playing, the address bar is the only sign).
+      const was = ctx, key = `${data.title.type}/${v.id}`, hashAt = location.hash, misses = [];
+      const gone = () => ctx !== was || startSeq !== seq || location.hash !== hashAt;
       retryStream(async () => {
         const s = await app.stream(data.title.type, v.id);
         if (!s) { app.streamCache.delete(key); app.streamReady.delete(key); }   // an empty answer is asked again
         return s;
-      }, { stop: () => ctx !== was })
-        .then(() => { if (ctx === was) start({ data, videos, index, from, fromKeep, returnHint: returnTo, streamTried: true }); })
+      }, { stop: gone, onMiss: (code) => misses.push(code) })
+        .then(() => { if (!gone()) start({ data, videos, index, from, fromKeep, returnHint: returnTo, streamTried: true, streamMisses: misses }); })
         .catch((e) => {
-          if (ctx !== was) return;
+          if (e?.message === 'stopped' || gone()) return;
           if (was) { teardown(); ctx = null; }
-          fail([e.message || 'no-stream'], { ...playRecord({ data, videos, index, item, returnTo }), standIn: true });
+          const sum = e.message || 'no-stream';
+          fail([sum, ...misses.filter((m) => m !== sum)], { ...playRecord({ data, videos, index, item, returnTo }), standIn: true });
         });
       return;
     }
@@ -213,6 +218,8 @@ export function createPlayUI(app) {
     ctx = { ...playRecord({ data, videos, index, item, returnTo }), fromKeep,
       position: startAt, duration: 0, paused: false, ready: false, lastTick: 0, lastPos: startAt, lastSave: 0, watched: 0 };
     const { cat } = ctx;
+    // It played on a later try: the tries that missed are kept in this play's log entry (review app-v14 M4).
+    if (streamMisses.length) logPlay({ streamRetries: streamMisses.slice(0, 8) }, ctx);
     layer.dataset.cat = app.bedtime ? 'bedtime' : cat;
     toyLayer.dataset.cat = layer.dataset.cat;
     delete toyLayer.dataset.progress;
@@ -232,7 +239,9 @@ export function createPlayUI(app) {
 
     // Loading moment: no toy under 1 s; from 1 s a random toy (a plain screen at bedtime).
     ctx.toyTimer = setTimeout(() => showToy(ctx), 1000);
-    if (!song && isLastOne(u, app.settings)) app.speak('ui.lastone');   // "Last one!" / "Последний мультик!"; songs and lessons don't count
+    // "Last one!" / "Последний мультик!"; songs and lessons don't count. Kept as a promise so the title clip at the
+    // hand-off waits for it instead of cutting it off (review app-v14 M3).
+    if (!song && isLastOne(u, app.settings)) ctx.lastOneSaid = app.speak('ui.lastone');
 
     const my = ctx;
     const on = (type, fn) => s.addEventListener(type, (e) => { if (ctx === my) fn(e.detail || {}); });
@@ -368,7 +377,7 @@ export function createPlayUI(app) {
     c.ready = true;
     layer.classList.remove('needs-tap');
     clearTimeout(c.toyTimer);
-    if (c.fromKeep) app.speak(titleClip(c));
+    if (c.fromKeep) Promise.resolve(c.lastOneSaid).catch(() => {}).then(() => { if (ctx === c) app.speak(titleClip(c)); });
     clearInterval(c.swapTimer);
     if (c.toy) {
       // A toy up under a second, or reduced motion: a quick fade. Otherwise progress fills to the end, then the
@@ -558,9 +567,11 @@ export function createPlayUI(app) {
   async function playVideo(type, titleId, videoId, from) {
     let data = app.titleReady.get(`${type}/${titleId}`);
     if (!data) { try { data = await app.title(type, titleId); } catch { return; } }
-    const index = data.videos.findIndex(v => v.id === videoId);
+    // Next and the pause tiles move only through what she can see: hidden episodes are left out (review app-v14 S2).
+    const hid = app.hidden().videos, videos = data.videos.filter(v => !hid.has(v.id));
+    const index = videos.findIndex(v => v.id === videoId);
     if (index < 0) { app.go(`#/t/${type}/${titleId}`); return; }
-    start({ data, videos: data.videos, index, from, fromKeep: true });
+    start({ data, videos, index, from, fromKeep: true });
   }
   // A song from the Music page or search (spec 4.11): straight into the YouTube player, its neighbours in the
   // page's order for next and the pause tiles; the song's title clip at the hand-off.

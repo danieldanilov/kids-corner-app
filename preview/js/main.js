@@ -2,7 +2,7 @@
 // the grown-up gate and parent screen in parent.js.
 import { openStore } from './store.js';
 import { ALL_ROWS, loadCatalogs, homeCategories, languageOf, loadTitle, loadStream, defaultFetchJson, titleOrder } from './data.js';
-import { stageFor, homeSlots, importOldFailures, rollUsage, todayKey, tooLate, bedtimeWanted, applyBedtime, needsHowMany, canStart, updateSeen, youtubeHostFor } from './rules.js';
+import { stageFor, homeSlots, importOldFailures, limitsInUse, rollUsage, todayKey, tooLate, bedtimeWanted, applyBedtime, needsHowMany, canStart, updateSeen, youtubeHostFor } from './rules.js';
 import { guardConsole, secretValues, urlCarriesSecret } from './secrets.js';
 import { createSound } from './sound.js';
 import { createPlayback } from './playback.js';
@@ -192,8 +192,7 @@ async function boot() {
   app.preview = location.pathname.includes('/preview/');
   app.store = await openStore(indexedDB, app.preview ? 'kids-corner-preview' : 'kids-corner');   // never April's live data
   app.settings = await app.store.getSettings();
-  // v1 ships without "how many shows" and daily time (no child-facing design yet): both stay off.
-  app.settings.limits = { ...app.settings.limits, dailyMinutes: 0, showsMode: 'off', showsPerDay: 0 };
+  app.settings.limits = limitsInUse(app.settings.limits);
   app.usage = rollUsage(await app.store.getUsage(), todayKey());
   // The Not working log; failures stored by the old hiding rule come into it once, and that store is emptied.
   app.notWorking = (await app.store.getKV('notWorking')) || {};
@@ -257,13 +256,14 @@ async function boot() {
   window.addEventListener('hashchange', render);
   matchMedia('(prefers-reduced-motion: reduce)').addEventListener?.('change', applyLook);
   // Bedtime and the "No shows after" time switch only when nothing plays; checked every 30 s.
-  let wasLate = app.isLate();
+  // A new day redraws too, so a resting screen left open overnight gives way to home (review app-v14 S1).
+  let wasLate = app.isLate(), wasDay = todayKey();
   setInterval(() => {
     // Not while a card is up (the break card or the reason card goes to the good night screen itself; S3).
     if (app.playing || document.getElementById('overlay')?.classList.contains('open')) return;
-    const late = app.isLate(), lateChanged = late !== wasLate;
-    wasLate = late;
-    if (app.checkBedtime() || (lateChanged && !app.parentOpen)) render();
+    const late = app.isLate(), lateChanged = late !== wasLate, day = todayKey(), dayChanged = day !== wasDay;
+    wasLate = late; wasDay = day;
+    if (app.checkBedtime() || ((lateChanged || dayChanged) && !app.parentOpen)) render();
   }, 30000);
 
   try {

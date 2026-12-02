@@ -58,6 +58,13 @@ export function recordEpisodeEnd(u) {
   return { ...u, episodesEnded: u.episodesEnded + 1 };
 }
 
+// The limits the app uses: no daily time limit and no "ask her" mode (neither has a design); a grown-up's "Shows a
+// day" set number is kept, at boot and after a restore (DF 2026-12-01 (3); review app-v14 M1).
+export function limitsInUse(l = {}) {
+  const fixed = l.showsMode === 'fixed';
+  return { ...l, dailyMinutes: 0, showsMode: fixed ? 'fixed' : 'off', showsPerDay: fixed ? Math.max(1, Math.min(10, +l.showsPerDay || 2)) : 0 };
+}
+
 // Shows allowed today: 0 means no limit. Mode 'ask' uses her pick for the day; no mode set means fixed.
 export function showsAllowed(u, settings) {
   const l = settings.limits || {};
@@ -181,12 +188,22 @@ const FAILURE_WORDS = [
 export const STREAM_RETRY_WAITS_MS = [0, 1500, 4000];
 // load() resolves to the stream or null; resolves to the stream, or throws the reason code: 'no-stream:empty' when
 // every try came back empty, 'no-stream' when a try failed outright. stop() true ends the tries early (she left).
-export async function retryStream(load, { waits = STREAM_RETRY_WAITS_MS, sleep = (ms) => new Promise(r => setTimeout(r, ms)), stop = () => false } = {}) {
+// onMiss(code) hears every try that came back empty or failed, so a stream that plays on a later try still leaves its
+// reason in the play log (review app-v14 M4). A stop throws 'stopped', which the caller drops silently.
+export async function retryStream(load, { waits = STREAM_RETRY_WAITS_MS, sleep = (ms) => new Promise(r => setTimeout(r, ms)), stop = () => false, onMiss = () => {} } = {}) {
   let failed = false;
   for (const w of waits) {
     if (w) await sleep(w);
-    if (stop()) break;
-    try { const s = await load(); if (s) return s; } catch { failed = true; }
+    if (stop()) throw new Error('stopped');
+    try {
+      const s = await load();
+      if (stop()) throw new Error('stopped');
+      if (s) return s;
+      onMiss('no-stream:empty');
+    } catch (e) {
+      if (e?.message === 'stopped') throw e;
+      failed = true; onMiss('no-stream:' + String(e?.message || e).slice(0, 60));
+    }
   }
   throw new Error(failed ? 'no-stream' : 'no-stream:empty');
 }

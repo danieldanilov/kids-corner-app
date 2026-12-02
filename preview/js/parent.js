@@ -4,7 +4,7 @@ import { normaliseTorrentioConfig } from './secrets.js';
 import { checkConnection } from './connection.js';
 import { setSecretList } from './main.js';
 import { CATEGORIES, titleClipId } from './data.js';
-import { todayKey, ytSigninStatus, YT_SIGNIN_PROOF, notWorkingList, clearNotWorking, lateWindowEnd, endReasonWords, dataAgeLine, transcodeSummary } from './rules.js';
+import { todayKey, limitsInUse, ytSigninStatus, YT_SIGNIN_PROOF, notWorkingList, clearNotWorking, lateWindowEnd, endReasonWords, dataAgeLine, transcodeSummary } from './rules.js';
 import { isCollectionId } from './data.js';
 import { ICONS } from './art.js';
 import { esc } from './html.js';
@@ -437,7 +437,7 @@ export async function renderParent(view, app) {
     try {
       const r = await app.store.importBackup(JSON.parse(await f.text()));
       app.settings = await app.store.getSettings();
-      app.settings.limits = { ...app.settings.limits, dailyMinutes: 0, showsMode: 'off', showsPerDay: 0 };
+      app.settings.limits = limitsInUse(app.settings.limits);
       // Hearts and Keep watching are held in memory from startup, so home shows the restored ones at once (QA #28).
       app.favs = await app.store.allFavs();
       app.progress.clear();

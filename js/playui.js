@@ -184,9 +184,10 @@ export function createPlayUI(app) {
     if (hid.titles.has(data.title.id) || hid.videos.has(item.videoId)) { app.render(); return; }
     const returnTo = ctx?.returnTo || returnHint || (location.hash || '#/');
     if (streamTried && ((item.kind === 'youtube' && !item.ytId) || (item.kind === 'audio' && !item.url))) {
-      // An answer came, but with nothing playable in it: never loop, record it.
+      // An answer came, but with nothing playable in it: never loop, record it, with the tries that missed before it
+      // (review app-v16: a network miss then an empty answer showed only no-stream:empty).
       if (ctx) { teardown(); ctx = null; }
-      fail(['no-stream:empty'], { ...playRecord({ data, videos, index, item, returnTo }), standIn: true });
+      fail(collapseCodes(['no-stream:empty', ...streamMisses.filter((m) => m !== 'no-stream:empty')]), { ...playRecord({ data, videos, index, item, returnTo }), standIn: true });
       return;
     }
     if ((item.kind === 'youtube' && !item.ytId) || (item.kind === 'audio' && !item.url)) {
@@ -194,14 +195,19 @@ export function createPlayUI(app) {
       // fails or comes back empty is tried again (rules.js retryStream; Daniel: don't give up too fast). Only then
       // does what was playing stop and the reason card come (review app-v13 M3); nothing starts if she left.
       // She has left when what played changed (back from the player), a newer tap came, or the screen changed (from a
-      // page with nothing playing, the address bar is the only sign).
+      // page with nothing playing, the address bar is the only sign). Leaving counts even if she comes back before the
+      // tries end: the story waits for a fresh tap (review app-v16).
       const was = ctx, key = `${data.title.type}/${v.id}`, hashAt = location.hash, misses = [];
-      const gone = () => ctx !== was || startSeq !== seq || location.hash !== hashAt;
+      let left = false;
+      const onLeave = () => { if (location.hash !== hashAt) left = true; };
+      window.addEventListener('hashchange', onLeave);
+      const gone = () => left || ctx !== was || startSeq !== seq || location.hash !== hashAt;
       retryStream(async () => {
         const s = await app.stream(data.title.type, v.id);
         if (!s) { app.streamCache.delete(key); app.streamReady.delete(key); }   // an empty answer is asked again
         return s;
       }, { stop: gone, onMiss: (code) => misses.push(code) })
+        .finally(() => window.removeEventListener('hashchange', onLeave))
         .then(() => { if (!gone()) start({ data, videos, index, from, fromKeep, returnHint: returnTo, streamTried: true, streamMisses: misses }); })
         .catch((e) => {
           if (e?.message === 'stopped' || gone()) return;

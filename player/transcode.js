@@ -36,6 +36,7 @@ export function splitAc3(buf) {
 export const TRANSCODE_CODEC = 'avc1.64001F';
 const MAX_LEADING = 8; // more missing frames than this at a GOP's start is a failed decode, not leading B-frames
 const MAX_BAD_SEC = 20; // this much video in a row that won't decode fails the run; less is held on the last good picture
+const NO_PICTURE_SEC = 8; // the same, before this file has shown any picture: about one damaged GOP plays on, a file that never decodes fails soon
 
 const concat = (a, b) => { const out = new Uint8Array(a.length + b.length); out.set(a, 0); out.set(b, a.length); return out; };
 const fit = (w, h, maxW, maxH) => { const k = Math.min(1, maxW / w, maxH / h); return [Math.max(2, Math.round(w * k / 2) * 2), Math.max(2, Math.round(h * k / 2) * 2)]; };
@@ -43,7 +44,8 @@ const fit = (w, h, maxW, maxH) => { const k = Math.min(1, maxW / w, maxH / h); r
 const MUX_AUDIO = { aac: 'aac', ac3: 'ac3', eac3: 'eac3', opus: 'opus', flac: 'flac', mp3: 'mp3', vorbis: 'vorbis' };
 
 // input: inputs.js (aviInput / mediabunnyInput); an avi.js object is accepted and wrapped.
-export function createTranscoder(M, input, { audioIndex = null, split = false, audioMp3 = false, decoders, maxWidth = 1280, maxHeight = 720, fragmentSec = 1, windowFrames = null, windowBytes = 48 << 20 } = {}) {
+// shown: {any} shared by every run of one file (engine.js keeps it per input): set once any picture has decoded.
+export function createTranscoder(M, input, { audioIndex = null, split = false, audioMp3 = false, decoders, maxWidth = 1280, maxHeight = 720, fragmentSec = 1, windowFrames = null, windowBytes = 48 << 20, shown = { any: false } } = {}) {
   if (input && !input.gops && input.packetsOf) input = aviInput(input);
   const vs = input.video;
   const as = audioIndex != null ? input.audio[audioIndex] || null : null; // audioIndex: position among the input's audio tracks
@@ -63,7 +65,13 @@ export function createTranscoder(M, input, { audioIndex = null, split = false, a
       const closeAll = async () => { decoder.close(); try { encoder.close(); } catch { /* closed */ } try { await output.cancel(); } catch { /* gone */ } try { await gops.return?.(); await audioIt?.return?.(); } catch { /* done */ } };
 
       let ftyp = null, moof = null, moofTs = 0, mdat = null, lastTs = t0;
-      const flush = () => { if (moof && mdat) { onSegment({ kind: 'media', data: concat(moof, mdat), startSec: moofTs, endSec: lastTs }); moof = null; mdat = null; } };
+      // A fragment's real end is the next keyframe forced (fragments start on them), already encoded when the muxer
+      // closes the fragment; lastTs (the latest frame sent) can run a GOP ahead, and a kept copy that carries on into
+      // a live run needs exact ends (review app-v17 M2).
+      const keyTimes = [];
+      // (The muxer's fragment time sits a frame or so off the keyframe's own timestamp, hence the half second.)
+      const fragEnd = s => { while (keyTimes.length && keyTimes[0] <= s + 0.5) keyTimes.shift(); return keyTimes.length ? Math.min(keyTimes[0], lastTs) : lastTs; };
+      const flush = () => { if (moof && mdat) { onSegment({ kind: 'media', data: concat(moof, mdat), startSec: moofTs, endSec: fragEnd(moofTs) }); moof = null; mdat = null; } };
       const output = new M.Output({
         format: new M.Mp4OutputFormat({
           fastStart: 'fragmented', minimumFragmentDuration: fragmentSec,
@@ -134,7 +142,7 @@ export function createTranscoder(M, input, { audioIndex = null, split = false, a
             const cv = new OffscreenCanvas(ow, oh); cv.getContext('2d').drawImage(frame, 0, 0, ow, oh); frame.close();
             frame = new VideoFrame(cv, { timestamp: us, duration: dur });
           }
-          const key = ts >= nextKey; if (key) nextKey = ts + 2; // a keyframe every 2 s, so fragments and seeks stay short
+          const key = ts >= nextKey; if (key) { nextKey = ts + 2; keyTimes.push(ts); } // a keyframe every 2 s, so fragments and seeks stay short
           encoder.encode(frame, { keyFrame: key }); frame.close();
           while (encoder.encodeQueueSize > 4) await new Promise(r => setTimeout(r, 1));
           if (encError) throw encError;
@@ -210,9 +218,14 @@ export function createTranscoder(M, input, { audioIndex = null, split = false, a
           // ~34 at 1280x720): longer windows re-decode less of each GOP (faster), shorter ones hold less memory.
           const W = windowFrames || Math.max(16, Math.min(125, Math.floor(windowBytes / (ow * oh * 1.5))));
           // The last picture given, kept as a copy (the decoder's views go stale): it stands in for windows that
-          // return nothing. Black until the first one.
+          // return nothing; black before the first one. A run that starts inside a damaged stretch (a resume or seek
+          // into a bad block) holds black and plays on once the next GOP decodes (player-v9 M3). But a file whose video
+          // never decodes must not play black with sound for long: with no picture yet in any run of this file, more
+          // than NO_PICTURE_SEC of video in a row that won't decode fails the run, so the next file gets its turn
+          // (player-v10 S1; review app-v17 M3: per file and after a few seconds, not at the first bad window).
           let held = null, badSec = 0;
           const blackFrame = () => { const d = new Uint8Array(ow * oh * 1.5); d.fill(16, 0, ow * oh); d.fill(128, ow * oh); return { data: d, width: ow, height: oh }; };
+          const limit = () => (shown.any ? MAX_BAD_SEC : NO_PICTURE_SEC); // a real decoded picture, never the black held
           for (; !next.done; next = await gops.next(), first = false) {
             const gop = next.value;
             if (!first && gop[0].pts >= endSec) { stoppedAt = gop[0].pts; break; }
@@ -224,18 +237,22 @@ export function createTranscoder(M, input, { audioIndex = null, split = false, a
               let frames;
               try {
                 frames = await decoder.decodeWindow(gop.slice(0, end), { skip: Math.max(0, c - dropped), signal });
-                if (frames.length) badSec = 0;
+                if (frames.length) { badSec = 0; shown.any = true; }
+                else if (!shown.any) badSec += (end - c) * frameDur; // nothing back and no picture yet: counts too
               } catch (e) {
                 if (e?.aborted || aborted()) throw e;
                 // A damaged stretch (a bad block in a torrent): its slots hold the last good picture, the audio
                 // plays on, and the next window or GOP decodes again. Only a long run of them fails the run.
                 stats.badWindows++;
                 badSec += (end - c) * frameDur;
-                if (badSec > MAX_BAD_SEC) throw e;
+                if (badSec > limit()) throw e;
                 frames = [];
               }
               const missing = end - c - frames.length;
-              if (!frames.length && missing > 0) { stats.padded += missing; frames = Array(missing).fill(held || blackFrame()); }
+              if (!frames.length && missing > 0) {
+                if (badSec > limit()) throw new Error('no_picture');
+                stats.padded += missing; frames = Array(missing).fill(held || blackFrame());
+              }
               else if (missing > 0) {
                 // An open GOP's leading B-frames need the previous GOP and don't decode: the keyframe holds their
                 // slots, and later chunks skip that many fewer. Any other shortfall repeats the last frame, so the

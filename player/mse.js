@@ -38,7 +38,10 @@ export function createMseSink(video, mime, { audioMime = null, onEvicted, onStre
             if (!removed || !removed.length) return;
             const t = video.currentTime;
             const ours = i => dropped.some(([a, b]) => removed.start(i) >= a - 0.5 && removed.end(i) <= b + 0.5);
-            for (let i = 0; i < removed.length; i++) if (removed.end(i) > t + 0.5 && !ours(i)) { onEvicted?.(Math.max(t, removed.start(i))); break; }
+            // Frames replaced by an overlapping append (a live run carrying on over a kept stretch) come back in the same
+            // change: still buffered, so not an eviction (review app-v17 M2: read as one, it looped).
+            const back = i => { const b = sb.buffered; for (let k = 0; k < b.length; k++) if (b.start(k) <= removed.start(i) + 0.1 && b.end(k) >= removed.end(i) - 0.1) return true; return false; };
+            for (let i = 0; i < removed.length; i++) if (removed.end(i) > t + 0.5 && !ours(i) && !back(i)) { onEvicted?.(Math.max(t, removed.start(i))); break; }
           });
         }
         resolve();

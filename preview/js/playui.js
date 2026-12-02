@@ -1,7 +1,7 @@
 // The player flow (spec 4.5-4.7, 5, 7): loading moment with a random toy, the rail, pause screen, stall state,
 // the silent break card, the reason card, limits at episode ends, progress, watch time and the play log.
 import { playItemFor, kindOf, collectionData, collectionOf, titleClipId, COLLECTIONS, COLLECTION_TYPES } from './data.js';
-import { youtubeHostFor, isSetupReason, isFinished, canStart, isLastOne, addWatchTime, recordEpisodeEnd, onEpisodeEnd, onPlaybackTick, logFailure, failureWords, retryStream, todayKey, transcodeTimes } from './rules.js';
+import { youtubeHostFor, isSetupReason, isFinished, canStart, isLastOne, addWatchTime, recordEpisodeEnd, onEpisodeEnd, onPlaybackTick, logFailure, failureWords, retryStream, collapseCodes, todayKey, transcodeTimes } from './rules.js';
 import { sanitizeReport, secretValues } from './secrets.js';
 import { mountToy, pickToy, wantsSecondToy } from './toys.js';
 import { createSubtitles } from './subtitles.js';
@@ -207,7 +207,7 @@ export function createPlayUI(app) {
           if (e?.message === 'stopped' || gone()) return;
           if (was) { teardown(); ctx = null; }
           const sum = e.message || 'no-stream';
-          fail([sum, ...misses.filter((m) => m !== sum)], { ...playRecord({ data, videos, index, item, returnTo }), standIn: true });
+          fail(collapseCodes([sum, ...misses.filter((m) => m !== sum)]), { ...playRecord({ data, videos, index, item, returnTo }), standIn: true });
         });
       return;
     }

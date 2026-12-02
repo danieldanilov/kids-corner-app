@@ -208,6 +208,23 @@ export async function retryStream(load, { waits = STREAM_RETRY_WAITS_MS, sleep =
   throw new Error(failed ? 'no-stream' : 'no-stream:empty');
 }
 
+// A code repeated by each missed try shows once, with how many times ("no-stream:Load failed ×3"), first-seen order
+// kept, so the reason still leads (review app-v15 S1).
+export function collapseCodes(codes = []) {
+  const n = new Map();
+  for (const c of codes.map(String)) n.set(c, (n.get(c) || 0) + 1);
+  return [...n].map(([c, k]) => (k > 1 ? `${c} ×${k}` : c));
+}
+
+// The Playback report's Fallbacks: each file fallback's reason, then an address that came only after missed tries, so
+// a flaky story or video shows even when it recovers (review app-v15 S2; Daniel 2026-12-01, record the reason).
+export function fallbackNotes(p = {}) {
+  const out = (p.fallbacks || []).map(f => String(f?.reason || f));
+  const r = p.streamRetries || [];
+  if (r.length) out.push(`address came on try ${r.length + 1} (${collapseCodes(r).join(', ')})`);
+  return out;
+}
+
 export function failureWords(reasons = []) {
   for (const r of reasons) { const hit = FAILURE_WORDS.find(([re]) => re.test(String(r))); if (hit) return hit[1]; }
   return reasons.length ? String(reasons[0]) : 'No reason was recorded';

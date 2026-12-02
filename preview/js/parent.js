@@ -4,7 +4,7 @@ import { normaliseTorrentioConfig } from './secrets.js';
 import { checkConnection } from './connection.js';
 import { setSecretList } from './main.js';
 import { CATEGORIES, titleClipId } from './data.js';
-import { todayKey, limitsInUse, ytSigninStatus, YT_SIGNIN_PROOF, notWorkingList, clearNotWorking, lateWindowEnd, endReasonWords, dataAgeLine, transcodeSummary } from './rules.js';
+import { todayKey, limitsInUse, ytSigninStatus, YT_SIGNIN_PROOF, notWorkingList, clearNotWorking, lateWindowEnd, endReasonWords, dataAgeLine, transcodeSummary, fallbackNotes } from './rules.js';
 import { isCollectionId } from './data.js';
 import { ICONS } from './art.js';
 import { esc } from './html.js';
@@ -215,12 +215,12 @@ export async function renderParent(view, app) {
     <section><h2>Playback report</h2>
       <p class="summary" data-diag="data-age">${esc(dataAgeLine({ build, catalogVersion: app.catalogVersion, episodeIndex, now: Date.now() }))}</p>
       <p class="summary" data-diag="viewport">This screen: ${innerWidth} × ${innerHeight} at ${devicePixelRatio}x, ${matchMedia('(display-mode: standalone)').matches || navigator.standalone ? 'from the Home Screen' : 'in a browser tab'}.</p>
-      <p class="summary">TorBox plays: ${tb.length}. Started: ${started.length}. Median time to first picture: ${fmtS(median)}. All streams failed: ${failedPlays}. Plays that needed a fallback: ${tb.filter(p => (p.fallbacks || []).length).length}.</p>
+      <p class="summary">TorBox plays: ${tb.length}. Started: ${started.length}. Median time to first picture: ${fmtS(median)}. All streams failed: ${failedPlays}. Plays that needed a fallback: ${tb.filter(p => (p.fallbacks || []).length).length}. Plays whose address needed more than one try: ${plays.filter(p => (p.streamRetries || []).length).length}.</p>
       <p class="summary" data-diag="transcode">${esc(transcodeSummary(tb))}</p>
       <div class="table-wrap"><table class="report"><tr><th>When</th><th>Title</th><th>Start</th><th>Size</th><th>Picked</th><th>Fallbacks</th><th>Path</th><th>Smooth</th><th>End</th></tr>
       ${plays.slice(0, 200).map(p => `<tr class="${p.endReason === 'failed' ? 'bad' : ''}"><td>${when(p.at)}</td><td>${esc(p.titleName)} ${esc(p.episodeLabel || '')}</td><td>${fmtS(p.ttffMs)}</td><td>${p.sizeMB ? esc(p.sizeMB) + ' MB' : fmtMB(p.fileSize)}</td>
         <td>${esc(p.candidate ? [p.candidate.filename, p.candidate.res, p.candidate.container].filter(Boolean).join(', ') : 'none')}</td>
-        <td>${(p.fallbacks || []).length ? esc((p.fallbacks || []).map(f => f.reason || f).join(', ')) : '0'}</td><td>${esc(p.path || p.kind)}</td>
+        <td>${esc(fallbackNotes(p).join(', ') || '0')}</td><td>${esc(p.path || p.kind)}</td>
         <td>${['stalls', 'nudges', 'gapJumps'].filter(k => p[k] != null).map(k => `${p[k]} ${k === 'gapJumps' ? 'jumps' : k}`).join(', ') || 'none'}</td>
         <td>${p.endReason ? esc(endReasonWords(p.endReason)) : ''}${(p.failures || []).length ? ': ' + esc(p.failures.join(', ')) : ''}</td></tr>`).join('') || '<tr><td colspan="9">No plays yet.</td></tr>'}</table></div>
       <div class="field"><button class="btn" data-a="copy-report">Copy report as text</button><button class="btn" data-a="clear-report">Clear report</button></div>
@@ -355,7 +355,7 @@ export async function renderParent(view, app) {
       case 'late-wake': app.lateOverride = lateWindowEnd(app.settings); await app.store.setKV('lateOverride', app.lateOverride); return rerender();
       case 'late-end': app.lateOverride = 0; await app.store.setKV('lateOverride', 0); return rerender();
       case 'copy-report': {
-        const text = plays.map(p => [when(p.at), p.titleName, p.episodeLabel, fmtS(p.ttffMs), p.sizeMB ? p.sizeMB + ' MB' : fmtMB(p.fileSize), p.path || p.kind, `fallbacks ${(p.fallbacks || []).length}`, p.endReason ? endReasonWords(p.endReason) : '', (p.failures || []).join(' ')].join(' | ')).join('\n');
+        const text = plays.map(p => [when(p.at), p.titleName, p.episodeLabel, fmtS(p.ttffMs), p.sizeMB ? p.sizeMB + ' MB' : fmtMB(p.fileSize), p.path || p.kind, `fallbacks: ${fallbackNotes(p).join('; ') || '0'}`, p.endReason ? endReasonWords(p.endReason) : '', (p.failures || []).join(' ')].join(' | ')).join('\n');
         try { await navigator.clipboard.writeText(text); btn.textContent = 'Copied'; } catch { btn.textContent = 'Copy failed'; }
         return;
       }

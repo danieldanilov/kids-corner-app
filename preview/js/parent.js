@@ -4,7 +4,7 @@ import { normaliseTorrentioConfig } from './secrets.js';
 import { checkConnection } from './connection.js';
 import { setSecretList } from './main.js';
 import { CATEGORIES, titleClipId } from './data.js';
-import { todayKey, limitsInUse, ytSigninStatus, YT_SIGNIN_PROOF, notWorkingList, clearNotWorking, lateWindowEnd, endReasonWords, dataAgeLine, transcodeSummary, fallbackNotes, keptWords, pathWords } from './rules.js';
+import { todayKey, limitsInUse, ytSigninStatus, YT_SIGNIN_PROOF, notWorkingList, clearNotWorking, lateWindowEnd, endReasonWords, dataAgeLine, transcodeSummary, fallbackNotes, keptWords, pathWords, bedtimeNowOn, bedtimeNowUntil } from './rules.js';
 import { isCollectionId } from './data.js';
 import { ICONS } from './art.js';
 import { esc } from './html.js';
@@ -163,7 +163,7 @@ export async function renderParent(view, app) {
     </section>
 
     <section><h2>Bedtime</h2>
-      <div class="field"><span>Bedtime now</span>${sw('bedtime.manual', s.bedtime.manual)}</div>
+      <div class="field"><span>Bedtime now</span>${sw('bedtime.manual', bedtimeNowOn(s))}${bedtimeNowOn(s) ? `<span class="muted" data-bedtime-until>until ${esc(new Date(s.bedtime.manualUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}</span>` : ''}</div>
       ${s.bedtime.start || s.bedtime.end
         ? `<div class="field"><span>Every day from</span><input type="time" data-input="bedtime.start" value="${esc(s.bedtime.start)}"> <span>to</span> <input type="time" data-input="bedtime.end" value="${esc(s.bedtime.end)}"><button class="btn small" data-a="clear-window">No window</button></div>`
         : '<div class="field"><span>Every day</span><b class="muted" data-window="none">Not set</b><button class="btn small" data-a="set-window">Set times</button></div>'}
@@ -321,6 +321,13 @@ export async function renderParent(view, app) {
     const swBtn = e.target.closest('[data-switch]');
     if (swBtn) {
       const path = swBtn.dataset.switch, [a, b] = path.split('.');
+      if (path === 'bedtime.manual') {   // on until the morning, never a standing override (rules.js bedtimeNowUntil)
+        const on = !bedtimeNowOn(app.settings);
+        const next = structuredClone(app.settings);
+        next.bedtime.manual = on; next.bedtime.manualUntil = on ? bedtimeNowUntil(app.settings) : 0;
+        await app.saveSettings(next);
+        return rerender();
+      }
       await set(path, b ? !app.settings[a][b] : !app.settings[a]);
       if (path === 'youtubeSignIn') { try { app.player.setYouTubeHost?.(app.settings.youtubeSignIn ? 'youtube' : 'nocookie'); } catch { /* the next play carries it anyway */ } }
       return rerender();

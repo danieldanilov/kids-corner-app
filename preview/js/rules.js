@@ -107,9 +107,24 @@ export function isLastOne(u, settings) {
 
 const mins = (hhmm) => { const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm || ''); return m ? +m[1] * 60 + +m[2] : null; };
 
+// "Bedtime now" (Daniel 2026-12-03) holds until the morning, never as a standing override: until the window's end
+// when a window is set, else the morning time (06:00 when unset). A switch with no end (from before this) counts as off.
+export function bedtimeNowUntil(settings, now = new Date()) {
+  const b = settings?.bedtime || {};
+  const s = mins(b.start), w = mins(b.end);
+  const e = s != null && w != null && s !== w ? w : mins(b.morning) ?? 360;
+  const end = new Date(now); end.setHours(Math.floor(e / 60), e % 60, 0, 0);
+  if (end <= now) end.setDate(end.getDate() + 1);
+  return end.getTime();
+}
+export const bedtimeNowOn = (settings, now = new Date()) => {
+  const b = settings?.bedtime || {};
+  return !!(b.manual && b.manualUntil && now.getTime() < b.manualUntil);
+};
+
 export function bedtimeWanted(settings, now = new Date()) {
   const b = settings.bedtime || {};
-  if (b.manual) return true;
+  if (bedtimeNowOn(settings, now)) return true;
   const s = mins(b.start), e = mins(b.end);
   if (s == null || e == null || s === e) return false;
   const t = now.getHours() * 60 + now.getMinutes();
